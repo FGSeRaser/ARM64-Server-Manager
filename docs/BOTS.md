@@ -78,8 +78,8 @@ Jeder Ordner in [`bots/`](../bots) wird beim Release automatisch als `<ordner>.z
 proot-distro install ubuntu        # falls noch nicht vorhanden
 bash tools/make-image.sh ubuntu bots
 ```
-Installiert Python 3 (mit venv/pip), Node.js und npm im Ubuntu, kopiert `Bot-Run`, `Bot-Add`, `Bot-Backup`, `Bot-Info`
-aus `image-template/bots/` nach `/usr/local/bin` und packt `bots-full.tar.gz`.
+Installiert Python 3 (mit venv/pip) und Node.js LTS samt npm im Ubuntu, kopiert `Bot-Run`, `Bot-Add`, `Bot-Backup`, `Bot-Info`
+aus `image-template/bots/` nach `/usr/local/bin` und packt `bots-full.tar.gz`. Node.js kommt als offizielles Paket von nodejs.org (schlanker als apt), ohne Compiler und Doku.
 
 ---
 

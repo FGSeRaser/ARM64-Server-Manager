@@ -33,7 +33,7 @@ case "$PROFILE" in
     START_CMD=/usr/local/bin/Paper-Run; UPDATE_CMD=/usr/local/bin/Paper-Update; BACKUP_CMD=/usr/local/bin/Paper-Backup
     SERVER_DIR_NAME=paper-server ;;
   bots)
-    PKGS="python3 python3-venv python3-pip nodejs npm zip unzip ca-certificates"
+    PKGS="python3 python3-venv + Node.js LTS (nodejs.org)"
     CHECK='command -v python3 >/dev/null && python3 -c "import venv,ensurepip" 2>/dev/null && command -v node >/dev/null && command -v npm >/dev/null'
     START_CMD=/usr/local/bin/Bot-Info; UPDATE_CMD=/usr/local/bin/Bot-Add; BACKUP_CMD=/usr/local/bin/Bot-Backup
     SERVER_DIR_NAME=bots
@@ -41,7 +41,7 @@ case "$PROFILE" in
     SRC="$(cd "$(dirname "$0")/.." 2>/dev/null && pwd)/image-template/bots"
     if [ -d "$SRC" ]; then
       mkdir -p "$ROOTFS/usr/local/bin"
-      for f in Bot-Run Bot-Add Bot-Backup Bot-Info; do
+      for f in Bot-Run Bot-Add Bot-Backup Bot-Info install-runtime.sh; do
         cp "$SRC/$f" "$ROOTFS/usr/local/bin/$f" && chmod 755 "$ROOTFS/usr/local/bin/$f" || { echo "Kopieren fehlgeschlagen: $f"; exit 1; }
       done
       echo "Bot-Skripte nach /usr/local/bin kopiert."
@@ -62,7 +62,12 @@ fi
 [ -f "$PREFIX/libexec/proot/loader" ] || { echo "proot-loader fehlt"; exit 1; }
 
 echo "[0/4] Prüfe/installiere: $PKGS ..."
-proot-distro login "$DISTRO" -- bash -c "($CHECK) && [ -d /etc/ssl/certs ] || (apt-get update && DEBIAN_FRONTEND=noninteractive TZ=Etc/UTC apt-get install -y $PKGS)" || { echo "Installation fehlgeschlagen"; exit 1; }
+if [ "$PROFILE" = "bots" ]; then
+  proot-distro login "$DISTRO" -- bash -c "($CHECK) || bash /usr/local/bin/install-runtime.sh" || { echo "Installation fehlgeschlagen"; exit 1; }
+  rm -f "$ROOTFS/usr/local/bin/install-runtime.sh"
+else
+  proot-distro login "$DISTRO" -- bash -c "($CHECK) && [ -d /etc/ssl/certs ] || (apt-get update && DEBIAN_FRONTEND=noninteractive TZ=Etc/UTC apt-get install -y $PKGS)" || { echo "Installation fehlgeschlagen"; exit 1; }
+fi
 # Skripte des Profils müssen im Ubuntu liegen:
 for c in "$START_CMD" "$UPDATE_CMD" "$BACKUP_CMD"; do
   [ -f "$ROOTFS$c" ] || { echo "Fehlt im Ubuntu: $c (Skript nach /usr/local/bin kopieren, chmod 755)"; exit 1; }
