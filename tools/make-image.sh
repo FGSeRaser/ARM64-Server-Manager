@@ -34,7 +34,7 @@ case "$PROFILE" in
     SERVER_DIR_NAME=paper-server ;;
   bots)
     PKGS="python3 python3-venv + Node.js LTS (nodejs.org)"
-    CHECK='command -v python3 >/dev/null && python3 -c "import venv,ensurepip" 2>/dev/null && command -v node >/dev/null && command -v npm >/dev/null'
+    CHECK='command -v python3 >/dev/null && python3 -c "import venv,ensurepip" 2>/dev/null && node --version >/dev/null 2>&1 && npm --version >/dev/null 2>&1'
     START_CMD=/usr/local/bin/Bot-Info; UPDATE_CMD=/usr/local/bin/Bot-Add; BACKUP_CMD=/usr/local/bin/Bot-Backup
     SERVER_DIR_NAME=bots
     # Bot-Skripte aus dem Repo-Ordner image-template/bots ins Ubuntu legen (falls daneben vorhanden)
