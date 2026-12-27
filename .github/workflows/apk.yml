@@ -9,13 +9,15 @@
 # von FGSeRaser – https://github.com/FGSeRaser
 name: APK bauen
 
-# Release: Tag pushen (z. B. v1.2.0) -> APK wird mit deinem Schlüssel gebaut und mit den
-# Patchnotes aus docs/release-notes/<tag>.md als GitHub-Release veröffentlicht.
+# Release: auf GitHub "Draft a new release" -> Tag z. B. v1.2.0 -> "Publish release".
+# Danach baut dieser Workflow die APK mit deinem Schlüssel, hängt sie an das Release
+# und setzt die Patchnotes aus docs/release-notes/<tag>.md ein.
 on:
   push:
     branches: ["**"]
-    tags: ["v*"]
     paths: ["android_app/**", ".github/workflows/apk.yml", "docs/release-notes/**"]
+  release:
+    types: [published]
   workflow_dispatch:
 
 permissions:
