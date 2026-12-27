@@ -130,6 +130,9 @@ class DashboardScreen extends StatefulWidget {
 
 class _DashboardScreenState extends State<DashboardScreen> {
   bool isDe = true;
+
+  /// Vom Nutzer gewählter Backup-Ordner (null = Download/ARM64-Server-Manager)
+  String? backupDir;
   bool ready = false;
   int tab = 0;
 
@@ -267,6 +270,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
       try {
         final data = jsonDecode(await cfg.readAsString()) as Map<String, dynamic>;
         isDe = data['isDe'] as bool? ?? true;
+        backupDir = data['backupDir'] as String?;
         for (final e in (data['images'] as List? ?? [])) {
           images.add(ServerImage.fromJson(e as Map<String, dynamic>));
         }
@@ -299,6 +303,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
     try {
       await File('${baseDir.path}/config.json').writeAsString(jsonEncode({
         'isDe': isDe,
+        if (backupDir != null) 'backupDir': backupDir,
         'images': images.map((e) => e.toJson()).toList(),
       }));
     } catch (e) {
@@ -661,7 +666,10 @@ class _DashboardScreenState extends State<DashboardScreen> {
     final files = src.listSync().whereType<File>().toList();
     if (files.isEmpty) return;
 
-    final candidates = <String>['/storage/emulated/0/Download/ARM64-Server-Manager/${img.id}'];
+    final candidates = <String>[
+      if (backupDir != null) '$backupDir/${img.id}',
+      '/storage/emulated/0/Download/ARM64-Server-Manager/${img.id}',
+    ];
     try {
       final ext = await getExternalStorageDirectory();
       if (ext != null) candidates.add('${ext.path}/backups/${img.id}');
@@ -680,7 +688,10 @@ class _DashboardScreenState extends State<DashboardScreen> {
           copied++;
         }
         log('📁 ${tr('Backup exportiert nach', 'Backup exported to')}: $path ($copied ${tr('neu', 'new')})');
-        if (!path.contains('/Download/')) {
+        if (backupDir != null && !path.startsWith(backupDir!)) {
+          log('⚠️ ${tr('In den gewählten Ordner konnte nicht geschrieben werden – stattdessen hier gespeichert.', 'Could not write to the chosen folder – saved here instead.')}');
+        }
+        if (!path.contains('/Download/') && !(backupDir != null && path.startsWith(backupDir!))) {
           log('ℹ️ ${tr(
             'Zugriff auf den Download-Ordner fehlt. Erlaube der App unter Einstellungen → Apps → ARM64 Server Manager → Berechtigungen den Zugriff auf Dateien/Speicher, dann nochmal Backup. Bis dahin findest du die Dateien per USB-Kabel am PC unter Android/data/…/files/backups.',
             'No access to the Download folder. Allow storage/files access for the app under Settings → Apps → ARM64 Server Manager → Permissions, then run Backup again. Until then you can find the files via USB cable on a PC under Android/data/…/files/backups.')}');
@@ -1258,6 +1269,59 @@ class _DashboardScreenState extends State<DashboardScreen> {
     }
   }
 
+  // ------------------------------------------------------------- Backup-Ziel
+
+  String get backupTargetLabel =>
+      backupDir ?? 'Download/ARM64-Server-Manager';
+
+  /// Fragt, wohin das Backup soll. false = abgebrochen.
+  Future<bool> chooseBackupTarget() async {
+    final r = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: _surface,
+        title: Text(tr('Backup speichern', 'Save backup')),
+        content: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text(tr('Die Welt wird gesichert nach:', 'The world will be saved to:')),
+          const SizedBox(height: 8),
+          Container(
+            width: double.infinity,
+            padding: const EdgeInsets.all(10),
+            decoration: BoxDecoration(color: _surfaceDark, borderRadius: BorderRadius.circular(8)),
+            child: Text('📁 $backupTargetLabel', style: const TextStyle(fontSize: 12)),
+          ),
+        ]),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: Text(tr('Abbrechen', 'Cancel'))),
+          if (backupDir != null)
+            TextButton(onPressed: () => Navigator.pop(ctx, 'default'), child: Text(tr('Standard', 'Default'))),
+          TextButton(onPressed: () => Navigator.pop(ctx, 'pick'), child: Text(tr('Ordner wählen…', 'Choose folder…'))),
+          ElevatedButton(
+            style: ElevatedButton.styleFrom(backgroundColor: _green, foregroundColor: Colors.black),
+            onPressed: () => Navigator.pop(ctx, 'ok'),
+            child: Text(tr('Sichern', 'Back up')),
+          ),
+        ],
+      ),
+    );
+    if (r == null) return false;
+    if (r == 'default') {
+      backupDir = null;
+      await saveConfig();
+      return chooseBackupTarget();
+    }
+    if (r == 'pick') {
+      final dir = await FilePicker.platform.getDirectoryPath(
+          dialogTitle: tr('Ordner für Backups wählen', 'Choose a folder for backups'));
+      if (dir != null && dir.isNotEmpty && dir != '/') {
+        backupDir = dir;
+        await saveConfig();
+      }
+      return chooseBackupTarget();
+    }
+    return true;
+  }
+
   // -------------------------------------------------------------- Updates
 
   /// Fragt GitHub nach dem neuesten Release. silent = ohne Meldung, wenn nichts da ist.
@@ -1724,7 +1788,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
     }
     if (cmd.contains('backup.sh')) {
       return (Icons.save, tr('Backup erstellen', 'Create backup'),
-          tr('Landet in Download/ARM64-Server-Manager', 'Saved to Download/ARM64-Server-Manager'));
+          tr('Welt sichern – Ordner frei wählbar', 'Back up the world – any folder you like'));
     }
     if (edit.contains('server.properties')) {
       return (Icons.tune, tr('Einstellungen', 'Settings'),
@@ -1857,9 +1921,10 @@ class _DashboardScreenState extends State<DashboardScreen> {
               sub,
               (isRunning || locked)
                   ? null
-                  : () => a['edit'] != null
-                      ? openEditor(img, title, a['edit']!)
-                      : runAction(img, title, a['cmd']!,
+                  : () async {
+                      if (a['edit'] != null) return openEditor(img, title, a['edit']!);
+                      if ((a['cmd'] ?? '').contains('backup.sh') && !await chooseBackupTarget()) return;
+                      await runAction(img, title, a['cmd']!,
                           prompt: a['prompt'] == null
                               ? null
                               : (isUpdate && isPaper(img)
@@ -1867,7 +1932,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
                                       'Minecraft version: "latest" = newest, or e.g. 1.21.8')
                                   : a['prompt']),
                           suggestion: isUpdate && isPaper(img) ? 'latest' : null,
-                          exportDir: a['export']),
+                          exportDir: a['export']);
+                    },
               color: isUpdate ? _green : _blue,
             );
           }(),
@@ -2056,6 +2122,8 @@ class PropertiesEditorPage extends StatefulWidget {
 }
 
 class _PropertiesEditorPageState extends State<PropertiesEditorPage> {
+  /// Geheime Felder, die gerade sichtbar geschaltet sind
+  final Set<int> shown = {};
   static const Map<String, List<String>> _choices = {
     'gamemode': ['survival', 'creative', 'adventure'],
     'difficulty': ['peaceful', 'easy', 'normal', 'hard'],
@@ -2137,14 +2205,24 @@ class _PropertiesEditorPageState extends State<PropertiesEditorPage> {
       );
     }
     final opts = _choices[key];
+    // Geheime Felder (z. B. Discord-Bot-Token) verdeckt anzeigen
+    final secret = RegExp(r'token|secret|password|passwort|api[_-]?key', caseSensitive: false).hasMatch(key);
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
       child: TextField(
         controller: c,
+        obscureText: secret && !shown.contains(i),
+        autocorrect: !secret,
+        enableSuggestions: !secret,
         decoration: InputDecoration(
           labelText: key,
           border: const OutlineInputBorder(),
-          suffixIcon: opts == null
+          suffixIcon: secret
+              ? IconButton(
+                  icon: Icon(shown.contains(i) ? Icons.visibility_off : Icons.visibility),
+                  onPressed: () => setState(() => shown.contains(i) ? shown.remove(i) : shown.add(i)),
+                )
+              : opts == null
               ? null
               : PopupMenuButton<String>(
                   icon: const Icon(Icons.arrow_drop_down),
