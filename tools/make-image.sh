@@ -178,16 +178,25 @@ echo "Mache Ordner im Ubuntu lesbar (sonst bricht tar ab)..."
 chmod -R u+rwX "$ROOTFS" 2>/dev/null || true
 
 echo "Wandle proot-Hardlink-Ersatz (.l2s-Symlinks) in echte Dateien um..."
-FIXED=0; BROKEN=0
+# Mehrere Links auf dieselbe Datei (z. B. die Rust-coreutils, ~100 Namen für EIN Programm):
+# nur der erste wird eine echte Kopie, alle weiteren werden Symlinks darauf –
+# sonst wird das Image um Hunderte MB größer.
+FIXED=0; LINKED=0; BROKEN=0
+declare -A FIRST=()
 while IFS= read -r l; do
   t=$(readlink "$l")
   if [ -f "$t" ]; then
-    rm -f "$l" && cp -p "$t" "$l" && FIXED=$((FIXED+1))
+    if [ -n "${FIRST[$t]}" ]; then
+      rel=$(realpath --relative-to="$(dirname "$l")" "${FIRST[$t]}")
+      rm -f "$l" && ln -s "$rel" "$l" && LINKED=$((LINKED+1))
+    else
+      rm -f "$l" && cp -p "$t" "$l" && FIRST[$t]="$l" && FIXED=$((FIXED+1))
+    fi
   else
     echo "  defekt (Ziel fehlt): $l -> $t"; BROKEN=$((BROKEN+1))
   fi
-done < <(find "$ROOTFS" -path "$ROOTFS/.l2s" -prune -o -type l -lname '*/.l2s/*' -print)
-echo "  umgewandelt: $FIXED, defekt: $BROKEN"
+done < <(find "$ROOTFS" -path "$ROOTFS/.l2s" -prune -o -type l -lname '*/.l2s/*' -print | sort)
+echo "  echte Dateien: $FIXED, als Symlink: $LINKED, defekt: $BROKEN"
 
 echo "[4/4] Packe Image (das dauert und braucht viel Platz)..."
 tar -czf "$RESULT" \
