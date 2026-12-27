@@ -9,13 +9,17 @@
 # von FGSeRaser – https://github.com/FGSeRaser
 name: APK bauen
 
+# Release: Tag pushen (z. B. v1.2.0) -> APK wird mit deinem Schlüssel gebaut und mit den
+# Patchnotes aus docs/release-notes/<tag>.md als GitHub-Release veröffentlicht.
 on:
   push:
-    paths: ["android_app/**", ".github/workflows/apk.yml"]
+    branches: ["**"]
+    tags: ["v*"]
+    paths: ["android_app/**", ".github/workflows/apk.yml", "docs/release-notes/**"]
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   build:
@@ -42,6 +46,9 @@ jobs:
             echo "$KS" | base64 -d > ~/.android/debug.keystore
             echo "SIGNATUR=eigen" >> "$GITHUB_ENV"
             echo "✅ Eigener Debug-Schlüssel – APK geht als Update drüber."
+          elif [ "${GITHUB_REF_TYPE}" = "tag" ]; then
+            echo "::error::Release ohne DEBUG_KEYSTORE_B64-Secret abgebrochen – sonst funktioniert das Update für niemanden."
+            exit 1
           else
             echo "SIGNATUR=fremd" >> "$GITHUB_ENV"
             echo "::warning::Kein DEBUG_KEYSTORE_B64-Secret – APK hat eine andere Signatur als deine installierte App."
@@ -66,13 +73,45 @@ jobs:
           flutter pub get
           flutter analyze --no-fatal-infos --no-fatal-warnings lib
 
+      - name: Versionsnummer prüfen (nur Release)
+        if: github.ref_type == 'tag'
+        run: |
+          TAG="${GITHUB_REF_NAME#v}"
+          APP=$(grep -oE "const appVersion = '[^']+'" android_app/lib/main.dart | cut -d"'" -f2)
+          echo "Tag: $TAG  App: $APP"
+          [ "$TAG" = "$APP" ] || { echo "::error::appVersion in main.dart ($APP) passt nicht zum Tag ($TAG)"; exit 1; }
+          [ -f "docs/release-notes/$GITHUB_REF_NAME.md" ] || { echo "::error::docs/release-notes/$GITHUB_REF_NAME.md fehlt"; exit 1; }
+
       - name: APK bauen
         working-directory: build_app
         run: |
-          flutter build apk --release
-          cp build/app/outputs/flutter-apk/app-release.apk ../ARM64-Server-Manager.apk
+          flutter build apk --release --build-number=$((100 + ${{ github.run_number }}))
+          if [ "${GITHUB_REF_TYPE}" = "tag" ]; then N="ARM64-Server-Manager-${GITHUB_REF_NAME}.apk"; else N="ARM64-Server-Manager.apk"; fi
+          cp build/app/outputs/flutter-apk/app-release.apk "../$N"
+          echo "APK=$N" >> "$GITHUB_ENV"
 
       - uses: actions/upload-artifact@v4
         with:
           name: ARM64-Server-Manager-APK-${{ env.SIGNATUR }}
-          path: ARM64-Server-Manager.apk
+          path: ${{ env.APK }}
+
+      - name: Release veröffentlichen
+        if: github.ref_type == 'tag'
+        uses: softprops/action-gh-release@v2
+        with:
+          name: ARM64 Server Manager ${{ github.ref_name }}
+          body_path: docs/release-notes/${{ github.ref_name }}.md
+          files: ${{ env.APK }}
+          make_latest: true
+
+      - name: Alte App-Releases aufräumen (v1.0.0 bleibt – dort liegen die Server-Images)
+        if: github.ref_type == 'tag'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for t in $(gh release list -R "$GITHUB_REPOSITORY" --limit 100 --json tagName -q '.[].tagName'); do
+            if [ "$t" != "$GITHUB_REF_NAME" ] && [ "$t" != "v1.0.0" ]; then
+              echo "Lösche altes Release $t"
+              gh release delete "$t" -R "$GITHUB_REPOSITORY" --yes --cleanup-tag
+            fi
+          done

@@ -1,6 +1,12 @@
 # Changelog
 
-## Next (app)
+## v1.2.0
+- One-tap setup wizard (download, EULA, first start, Bedrock/Geyser) with a checklist; Start is enabled once the server is ready.
+- In-app auto update: checks GitHub releases on start, shows patch notes, downloads and installs the APK.
+- New server card: big Start/Stop + Console, explained tiles for update/settings/RAM/backup/restore; "Reinstall image" moved to the ⋮ menu with confirmation.
+- APK built and released by GitHub Actions (tag `v*`).
+
+## v1.1.0
 - New *Restore backup* button: restores the world (optionally settings) from a backup .tar.gz into an installed image; old world is moved to before_restore_<time>. Works with existing images.
 
 ## Paper image

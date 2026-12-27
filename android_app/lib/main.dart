@@ -35,6 +35,7 @@ import 'dart:io';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_foreground_task/flutter_foreground_task.dart';
+import 'package:open_filex/open_filex.dart';
 import 'package:path_provider/path_provider.dart';
 
 void main() => runApp(const ServerManagerApp());
@@ -49,6 +50,22 @@ const _blue = Color(0xFF89B4FA);
 const _orange = Color(0xFFFAB387);
 const _red = Color(0xFFF38BA8);
 const _grey = Color(0xFF9399B2);
+
+/// Muss zur Release-Nummer passen (der Release-Workflow prüft das).
+const appVersion = '1.2.0';
+const _repo = 'FGSeRaser/ARM64-Server-Manager';
+
+/// "v1.10.2" > "v1.9.9"
+bool isNewer(String remote, String local) {
+  List<int> parts(String v) =>
+      v.replaceAll(RegExp(r'^[vV]'), '').split(RegExp(r'[.+-]')).take(3).map((e) => int.tryParse(e) ?? 0).toList();
+  final r = parts(remote), l = parts(local);
+  for (var i = 0; i < 3; i++) {
+    final a = i < r.length ? r[i] : 0, b = i < l.length ? l[i] : 0;
+    if (a != b) return a > b;
+  }
+  return false;
+}
 
 const _defaultBedrockUrl =
     'https://github.com/FGSeRaser/ARM64-Server-Manager/releases/download/v1.0.0/bedrock-full.tar.gz';
@@ -130,6 +147,11 @@ class _DashboardScreenState extends State<DashboardScreen> {
 
   /// Images, für die gerade eine Aktion läuft
   final Set<String> taskBusy = {};
+
+  /// Gefundenes Update: {tag, notes, apk}
+  Map<String, String>? update;
+  double? updateProgress;
+  bool updateChecking = false;
 
   /// Mitlesen der Server-Ausgabe (für den Einrichtungs-Assistenten)
   final Map<String, void Function(String)> lineHooks = {};
@@ -265,6 +287,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
       if (img.installed) loadActions(img);
     }
     ready = true;
+    checkForUpdate();
     log(tr('Bereit. Installiere ein Image und starte es mit einem Klick.',
         'Ready. Install an image and start it with one tap.'));
     refresh();
@@ -1235,6 +1258,165 @@ class _DashboardScreenState extends State<DashboardScreen> {
     }
   }
 
+  // -------------------------------------------------------------- Updates
+
+  /// Fragt GitHub nach dem neuesten Release. silent = ohne Meldung, wenn nichts da ist.
+  Future<void> checkForUpdate({bool silent = true}) async {
+    if (updateChecking) return;
+    updateChecking = true;
+    refresh();
+    final client = HttpClient()..connectionTimeout = const Duration(seconds: 15);
+    try {
+      final req = await client.getUrl(Uri.parse('https://api.github.com/repos/$_repo/releases/latest'));
+      req.headers.set('Accept', 'application/vnd.github+json');
+      req.headers.set('User-Agent', 'ARM64-Server-Manager/$appVersion');
+      final resp = await req.close();
+      final body = await resp.transform(utf8.decoder).join();
+      if (resp.statusCode != 200) throw HttpException('HTTP ${resp.statusCode}');
+      final j = jsonDecode(body) as Map<String, dynamic>;
+      final tag = (j['tag_name'] ?? '') as String;
+      String? apk;
+      for (final a in (j['assets'] as List? ?? const [])) {
+        final name = (a['name'] ?? '') as String;
+        if (name.toLowerCase().endsWith('.apk')) apk = a['browser_download_url'] as String?;
+      }
+      if (tag.isNotEmpty && apk != null && isNewer(tag, appVersion)) {
+        update = {'tag': tag, 'notes': (j['body'] ?? '') as String, 'apk': apk};
+        log('🆕 ${tr('Update verfügbar', 'Update available')}: $tag');
+      } else {
+        update = null;
+        if (!silent) log('✅ ${tr('Du hast die neueste Version', 'You have the latest version')} ($appVersion).');
+      }
+    } catch (e) {
+      if (!silent) log('⚠️ ${tr('Update-Prüfung fehlgeschlagen', 'Update check failed')}: $e');
+    } finally {
+      client.close();
+      updateChecking = false;
+      refresh();
+    }
+  }
+
+  /// Lädt die neue APK und öffnet den Android-Installer.
+  Future<void> installUpdate() async {
+    final u = update;
+    if (u == null || updateProgress != null) return;
+    if (running.isNotEmpty &&
+        !await confirm(tr('Es läuft noch ein Server. Beim Update wird die App neu gestartet und der Server stoppt. Weiter?',
+            'A server is still running. Updating restarts the app and the server stops. Continue?'))) {
+      return;
+    }
+    final client = HttpClient()..connectionTimeout = const Duration(seconds: 20);
+    try {
+      updateProgress = 0;
+      refresh();
+      final dir = await getTemporaryDirectory();
+      final file = File('${dir.path}/ARM64-Server-Manager-${u['tag']}.apk');
+      final req = await client.getUrl(Uri.parse(u['apk']!));
+      req.followRedirects = true;
+      req.maxRedirects = 8;
+      final resp = await req.close();
+      if (resp.statusCode != 200) throw HttpException('HTTP ${resp.statusCode}');
+      final total = resp.contentLength;
+      final sink = file.openWrite();
+      var got = 0;
+      try {
+        await for (final chunk in resp) {
+          sink.add(chunk);
+          got += chunk.length;
+          if (total > 0) {
+            final p = got / total;
+            if ((p - (updateProgress ?? 0)) > 0.01 || p == 1) {
+              updateProgress = p;
+              refresh();
+            }
+          }
+        }
+      } finally {
+        await sink.close();
+      }
+      log('📦 ${tr('Update geladen – Installer öffnet sich…', 'Update downloaded – opening installer…')}');
+      final r = await OpenFilex.open(file.path, type: 'application/vnd.android.package-archive');
+      if (r.type != ResultType.done) {
+        log('⚠️ ${tr('Installer konnte nicht geöffnet werden', 'Could not open the installer')}: ${r.message}\n'
+            '${tr('Erlaube der App „Unbekannte Apps installieren“ in den Android-Einstellungen und versuche es nochmal.', 'Allow the app to "install unknown apps" in Android settings and try again.')}');
+      }
+    } catch (e) {
+      log('❌ Update: $e');
+    } finally {
+      client.close();
+      updateProgress = null;
+      refresh();
+    }
+  }
+
+  void showPatchNotes() {
+    final u = update;
+    if (u == null) return;
+    showDialog(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: _surface,
+        title: Text('🆕 ${u['tag']}'),
+        content: SingleChildScrollView(
+          child: SelectableText(u['notes']!.isEmpty ? tr('Keine Patchnotes.', 'No patch notes.') : u['notes']!,
+              style: const TextStyle(fontSize: 13)),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: Text(tr('Später', 'Later'))),
+          TextButton(
+              onPressed: () {
+                Navigator.pop(ctx);
+                installUpdate();
+              },
+              child: Text(tr('Jetzt aktualisieren', 'Update now'))),
+        ],
+      ),
+    );
+  }
+
+  Widget updateBanner() {
+    final u = update!;
+    return Card(
+      color: _surfaceDark,
+      shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(12), side: BorderSide(color: _green.withValues(alpha: 0.7))),
+      child: Padding(
+        padding: const EdgeInsets.all(14),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Row(children: [
+            const Text('🆕', style: TextStyle(fontSize: 20)),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text('${tr('Neue Version', 'New version')} ${u['tag']}  ·  ${tr('du hast', 'you have')} $appVersion',
+                  style: const TextStyle(fontWeight: FontWeight.bold, color: _green)),
+            ),
+          ]),
+          if (updateProgress != null) ...[
+            const SizedBox(height: 10),
+            LinearProgressIndicator(value: updateProgress),
+          ],
+          const SizedBox(height: 10),
+          Row(children: [
+            TextButton.icon(
+              icon: const Icon(Icons.article_outlined),
+              label: Text(tr('Was ist neu?', "What's new?")),
+              onPressed: showPatchNotes,
+            ),
+            const Spacer(),
+            ElevatedButton.icon(
+              style: ElevatedButton.styleFrom(backgroundColor: _green, foregroundColor: Colors.black),
+              icon: const Icon(Icons.system_update),
+              label: Text(updateProgress != null
+                  ? '${((updateProgress ?? 0) * 100).round()} %'
+                  : tr('Aktualisieren', 'Update')),
+              onPressed: updateProgress != null ? null : installUpdate,
+            ),
+          ]),
+        ]),
+      ),
+    );
+  }
+
   // ------------------------------------------------------------------- UI
 
   Widget imageCard(ServerImage img) {
@@ -1700,6 +1882,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
     return ListView(
       padding: const EdgeInsets.fromLTRB(16, 16, 16, 90),
       children: [
+        if (update != null) updateBanner(),
         for (final img in images) imageCard(img),
         if (images.isEmpty)
           Padding(
@@ -1817,6 +2000,13 @@ class _DashboardScreenState extends State<DashboardScreen> {
         ]),
         backgroundColor: _surfaceDark,
         actions: [
+          IconButton(
+            tooltip: tr('Nach Updates suchen', 'Check for updates'),
+            icon: updateChecking
+                ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2))
+                : Badge(isLabelVisible: update != null, child: const Icon(Icons.system_update)),
+            onPressed: () => update != null ? showPatchNotes() : checkForUpdate(silent: false),
+          ),
           TextButton(
             onPressed: () {
               setState(() => isDe = !isDe);
