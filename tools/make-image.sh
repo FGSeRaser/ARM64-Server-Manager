@@ -198,6 +198,23 @@ while IFS= read -r l; do
 done < <(find "$ROOTFS" -path "$ROOTFS/.l2s" -prune -o -type l -lname '*/.l2s/*' -print | sort)
 echo "  echte Dateien: $FIXED, als Symlink: $LINKED, defekt: $BROKEN"
 
+# Gleiche große Dateien nur einmal behalten (neue Ubuntus bringen z. B. die Rust-coreutils
+# als ~100 identische Kopien à 10 MB mit) – die weiteren werden relative Symlinks.
+echo "Suche doppelte Dateien (> 512 KB)..."
+DUP=0; SAVED=0
+declare -A SEEN=()
+while read -r sum f; do
+  if [ -n "${SEEN[$sum]}" ]; then
+    sz=$(stat -c %s "$f")
+    rel=$(realpath --relative-to="$(dirname "$f")" "${SEEN[$sum]}")
+    rm -f "$f" && ln -s "$rel" "$f" && DUP=$((DUP+1)) && SAVED=$((SAVED+sz))
+  else
+    SEEN[$sum]="$f"
+  fi
+done < <(find "$ROOTFS" -path "$ROOTFS/.l2s" -prune -o -path "$ROOTFS/proc" -prune -o -path "$ROOTFS/sys" -prune -o \
+           -type f -size +512k -print0 | sort -z | xargs -0 -r sha256sum)
+echo "  ersetzt: $DUP Dateien, gespart: $((SAVED / 1048576)) MB"
+
 echo "[4/4] Packe Image (das dauert und braucht viel Platz)..."
 tar -czf "$RESULT" \
   "${EXCLUDE_ARGS[@]}" \
