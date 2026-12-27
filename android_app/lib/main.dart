@@ -131,6 +131,12 @@ class _DashboardScreenState extends State<DashboardScreen> {
   /// Images, für die gerade eine Aktion läuft
   final Set<String> taskBusy = {};
 
+  /// Mitlesen der Server-Ausgabe (für den Einrichtungs-Assistenten)
+  final Map<String, void Function(String)> lineHooks = {};
+
+  /// Images, bei denen der Einrichtungs-Assistent gerade läuft (Text = aktueller Schritt)
+  final Map<String, String> wizard = {};
+
   final List<String> logLines = [];
   final ScrollController logScroll = ScrollController();
   final TextEditingController cmdController = TextEditingController();
@@ -543,11 +549,17 @@ class _DashboardScreenState extends State<DashboardScreen> {
       p.stdout
           .transform(dec)
           .transform(const LineSplitter())
-          .listen((l) => log('$prefix$l'));
+          .listen((l) {
+            log('$prefix$l');
+            lineHooks[img.id]?.call(l);
+          });
       p.stderr
           .transform(dec)
           .transform(const LineSplitter())
-          .listen((l) => log('$prefix$l'));
+          .listen((l) {
+            log('$prefix$l');
+            lineHooks[img.id]?.call(l);
+          });
       p.exitCode.then((code) {
         running.remove(img.id);
         log('⏹️ ${img.name} ${tr('beendet', 'exited')} (Exit $code)');
@@ -890,8 +902,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
   }
 
   /// Fragt einen Text ab (z. B. Download-Link). null = abgebrochen.
-  Future<String?> askText(String title, String hint) {
-    final c = TextEditingController();
+  Future<String?> askText(String title, String hint, {String? initial}) {
+    final c = TextEditingController(text: initial ?? '');
     return showDialog<String>(
       context: context,
       builder: (ctx) => AlertDialog(
@@ -909,21 +921,21 @@ class _DashboardScreenState extends State<DashboardScreen> {
     );
   }
 
-  Future<void> runAction(ServerImage img, String label, String cmd,
-      {String? prompt, String? exportDir}) async {
-    if (taskBusy.contains(img.id) || busy.containsKey(img.id)) return;
+  Future<int> runAction(ServerImage img, String label, String cmd,
+      {String? prompt, String? exportDir, String? input, String? suggestion}) async {
+    if (taskBusy.contains(img.id) || busy.containsKey(img.id)) return -1;
     if (running.containsKey(img.id)) {
       log(tr('⚠️ Bitte zuerst den Server stoppen.', '⚠️ Please stop the server first.'));
-      return;
+      return -1;
     }
-    String? input;
-    if (prompt != null) {
-      input = await askText(label, prompt);
+    if (input == null && prompt != null) {
+      input = await askText(label, prompt, initial: suggestion);
       if (input == null || input.isEmpty) {
         log(tr('Abgebrochen (keine Eingabe).', 'Cancelled (no input).'));
-        return;
+        return -1;
       }
     }
+    var result = -1;
     final dir = serverPath(img);
     taskBusy.add(img.id);
     refresh();
@@ -950,12 +962,14 @@ class _DashboardScreenState extends State<DashboardScreen> {
       await Future.wait([outF, errF]);
       log('${code == 0 ? '✅' : '⚠️'} $label ${tr('beendet', 'finished')} (Exit $code)');
       if (code == 0 && exportDir != null) await exportFiles(img, exportDir);
+      result = code;
     } catch (e) {
       log('❌ $label: $e');
     } finally {
       taskBusy.remove(img.id);
       refresh();
     }
+    return result;
   }
 
   Future<void> sendCommand(String raw) async {
@@ -1192,6 +1206,13 @@ class _DashboardScreenState extends State<DashboardScreen> {
       case 'kill':
         killServer(img);
         break;
+      case 'reinstall':
+        if (await confirm(tr(
+            'Image neu laden? Die Programmdateien werden ersetzt, deine Welten bleiben.',
+            'Reinstall the image? The program files are replaced, your worlds stay.'))) {
+          await install(img);
+        }
+        break;
       case 'uninstall':
         if (await confirm(tr(
             'Alle Dateien von "${img.name}" löschen (auch Welten/Daten)?',
@@ -1255,6 +1276,9 @@ class _DashboardScreenState extends State<DashboardScreen> {
                           value: 'kill', child: Text(tr('Hart beenden', 'Force kill'))),
                     if (img.installed && !isRunning)
                       PopupMenuItem(
+                          value: 'reinstall', child: Text(tr('Image neu laden', 'Reinstall image'))),
+                    if (img.installed && !isRunning)
+                      PopupMenuItem(
                           value: 'uninstall', child: Text(tr('Deinstallieren', 'Uninstall'))),
                     if (!isRunning)
                       PopupMenuItem(
@@ -1274,87 +1298,402 @@ class _DashboardScreenState extends State<DashboardScreen> {
               const SizedBox(height: 10),
               LinearProgressIndicator(value: busy[img.id]),
             ],
-            const SizedBox(height: 10),
-            Wrap(
-              spacing: 8,
-              runSpacing: 8,
-              children: [
-                if (!img.installed)
-                  ElevatedButton.icon(
-                    style: ElevatedButton.styleFrom(
-                        backgroundColor: _orange, foregroundColor: Colors.black),
-                    icon: const Icon(Icons.download),
-                    label: Text(tr('Installieren', 'Install')),
-                    onPressed: isBusy ? null : () => install(img),
-                  ),
-                if (img.installed && !isRunning)
-                  ElevatedButton.icon(
-                    style: ElevatedButton.styleFrom(
-                        backgroundColor: _green, foregroundColor: Colors.black),
-                    icon: const Icon(Icons.play_arrow),
-                    label: Text(tr('Starten', 'Start')),
-                    onPressed: (isBusy || taskBusy.contains(img.id)) ? null : () => startServer(img),
-                  ),
-                if (img.installed && !isRunning)
-                  ElevatedButton.icon(
-                    style: ElevatedButton.styleFrom(
-                        backgroundColor: _blue, foregroundColor: Colors.black),
-                    icon: const Icon(Icons.refresh),
-                    label: Text(tr('Image neu laden', 'Reinstall image')),
-                    onPressed: (isBusy || taskBusy.contains(img.id)) ? null : () => install(img),
-                  ),
-                if (img.installed && !isRunning)
-                  for (final a in actions[img.id] ?? const <Map<String, String>>[])
-                    ElevatedButton.icon(
-                      style: ElevatedButton.styleFrom(
-                          backgroundColor: _orange, foregroundColor: Colors.black),
-                      icon: Icon(a['edit'] != null ? Icons.settings : Icons.build),
-                      label: Text(a['label']!),
-                      onPressed: (isBusy || taskBusy.contains(img.id))
-                          ? null
-                          : () => a['edit'] != null
-                              ? openEditor(img, a['label']!, a['edit']!)
-                              : runAction(img, a['label']!, a['cmd']!,
-                                  prompt: a['prompt'], exportDir: a['export']),
-                    ),
-                if (img.installed && !isRunning)
-                  ElevatedButton.icon(
-                    style: ElevatedButton.styleFrom(
-                        backgroundColor: _orange, foregroundColor: Colors.black),
-                    icon: const Icon(Icons.restore),
-                    label: Text(tr('Backup einspielen', 'Restore backup')),
-                    onPressed: (isBusy || taskBusy.contains(img.id))
-                        ? null
-                        : () => restoreBackup(img),
-                  ),
-                if (isRunning)
-                  ElevatedButton.icon(
-                    style: ElevatedButton.styleFrom(
-                        backgroundColor: _red, foregroundColor: Colors.black),
-                    icon: const Icon(Icons.stop),
-                    label: const Text('Stop'),
-                    onPressed: () => stopServer(img),
-                  ),
-                if (img.installed)
-                  ElevatedButton.icon(
-                    style: ElevatedButton.styleFrom(
-                        backgroundColor: _border, foregroundColor: Colors.white),
-                    icon: const Icon(Icons.terminal),
-                    label: Text(tr('Konsole', 'Console')),
-                    onPressed: () {
-                      setState(() {
-                        consoleTarget = img.id;
-                        shellCwd = '';
-                        tab = 1;
-                      });
-                    },
-                  ),
-              ],
-            ),
+            const SizedBox(height: 12),
+            ...cardBody(img, isRunning, isBusy),
           ],
         ),
       ),
     );
+  }
+
+  // ------------------------------------------------ Karte: Einrichtung + Kacheln
+
+  String get _p => '/rootfs/root/paper-server';
+
+  bool isPaper(ServerImage img) =>
+      File('${serverPath(img)}/rootfs/usr/local/bin/Paper-Run').existsSync() ||
+      (actions[img.id] ?? const []).any((a) => (a['cmd'] ?? '').contains('floodgate.sh'));
+
+  bool isBedrock(ServerImage img) =>
+      !isPaper(img) &&
+      (File('${serverPath(img)}/rootfs/usr/local/bin/Minecraft').existsSync() ||
+          (actions[img.id] ?? const []).any((a) => (a['edit'] ?? '').contains('minecraft-server')));
+
+  Map<String, String>? actionWith(ServerImage img, bool Function(Map<String, String>) test) {
+    for (final a in actions[img.id] ?? const <Map<String, String>>[]) {
+      if (test(a)) return a;
+    }
+    return null;
+  }
+
+  Map<String, String>? updateAction(ServerImage img) =>
+      actionWith(img, (a) => (a['cmd'] ?? '').contains('update.sh'));
+
+  /// Nötig zum Starten (Bedrock-Freischaltung ist ein Extra)
+  bool canStart(ServerImage img) {
+    final st = setupSteps(img);
+    return isPaper(img) ? st[0].$3 && st[1].$3 : st.every((s) => s.$3);
+  }
+
+  /// Einrichtungs-Schritte: (Titel, Erklärung, erledigt?)
+  List<(String, String, bool)> setupSteps(ServerImage img) {
+    final d = serverPath(img);
+    if (isPaper(img)) {
+      final jar = File('$d$_p/paper.jar').existsSync();
+      final eulaFile = File('$d$_p/eula.txt');
+      final eula = eulaFile.existsSync() && RegExp(r'^eula=true', multiLine: true, caseSensitive: false)
+          .hasMatch(eulaFile.readAsStringSync());
+      final geyser = File('$d$_p/plugins/Geyser-Spigot/config.yml');
+      final bedrock = geyser.existsSync() &&
+          RegExp(r'auth-type:\s*floodgate').hasMatch(geyser.readAsStringSync());
+      return [
+        (tr('Server herunterladen', 'Download server'),
+            tr('Neueste Paper-Version + Geyser/Floodgate', 'Latest Paper version + Geyser/Floodgate'), jar),
+        (tr('Minecraft-EULA akzeptieren', 'Accept Minecraft EULA'),
+            tr('Pflicht von Mojang, einmalig', 'Required by Mojang, once'), eula),
+        (tr('Bedrock-Spieler freischalten', 'Enable Bedrock players'),
+            tr('Handy/Konsole kann mit Java zusammen spielen', 'Phone/console can play together with Java'), bedrock),
+      ];
+    }
+    if (isBedrock(img)) {
+      return [
+        (tr('Bedrock-Server herunterladen', 'Download Bedrock server'),
+            tr('Link von minecraft.net (Linux-Version)', 'Link from minecraft.net (Linux version)'),
+            File('$d/rootfs/root/minecraft-server/bedrock_server').existsSync()),
+      ];
+    }
+    return [];
+  }
+
+  /// Wartet, bis der Server läuft ("Done (…)") oder sich beendet. true = lief hoch.
+  Future<bool> startAndWaitUntilReady(ServerImage img, {Duration timeout = const Duration(minutes: 8)}) async {
+    final ready = Completer<bool>();
+    lineHooks[img.id] = (l) {
+      if (!ready.isCompleted && RegExp(r'Done \(|Server started').hasMatch(l)) ready.complete(true);
+    };
+    await startServer(img);
+    final p = running[img.id];
+    if (p == null) {
+      lineHooks.remove(img.id);
+      return false;
+    }
+    p.exitCode.then((_) {
+      if (!ready.isCompleted) ready.complete(false);
+    });
+    final ok = await ready.future.timeout(timeout, onTimeout: () => false);
+    lineHooks.remove(img.id);
+    return ok;
+  }
+
+  Future<void> stopAndWait(ServerImage img) async {
+    final p = running[img.id];
+    if (p == null) return;
+    stopServer(img);
+    await p.exitCode.timeout(const Duration(seconds: 30), onTimeout: () => -1);
+    await Future.delayed(const Duration(milliseconds: 500));
+  }
+
+  /// Ein Knopf: macht alle offenen Schritte nacheinander.
+  Future<void> runWizard(ServerImage img) async {
+    if (wizard.containsKey(img.id)) return;
+    void step(String t) {
+      wizard[img.id] = t;
+      refresh();
+    }
+
+    try {
+      final d = serverPath(img);
+      if (isBedrock(img)) {
+        final up = updateAction(img);
+        if (up == null) return;
+        step(tr('Lade Bedrock-Server…', 'Downloading Bedrock server…'));
+        await runAction(img, tr('Server herunterladen', 'Download server'), up['cmd']!,
+            prompt: tr('Direkter Download-Link (.zip, Linux) von minecraft.net/download/server/bedrock',
+                'Direct download link (.zip, Linux) from minecraft.net/download/server/bedrock'));
+        return;
+      }
+      if (!isPaper(img)) return;
+      var steps = setupSteps(img);
+      // 1) Download
+      if (!steps[0].$3) {
+        final up = updateAction(img);
+        if (up == null) return;
+        step(tr('1/3 · Lade Paper + Geyser…', '1/3 · Downloading Paper + Geyser…'));
+        final code = await runAction(img, tr('Server herunterladen', 'Download server'), up['cmd']!, input: 'latest');
+        if (code != 0) {
+          log(tr('❌ Download fehlgeschlagen – Internet/Netzwerk-Berechtigung der App prüfen.',
+              '❌ Download failed – check internet / the app\'s network permission.'));
+          return;
+        }
+      }
+      // 2) EULA – direkt schreiben, kein Extra-Start nötig
+      steps = setupSteps(img);
+      if (!steps[1].$3) {
+        step(tr('2/3 · EULA…', '2/3 · EULA…'));
+        final ok = await confirm(tr(
+            'Mojang verlangt, dass du die Minecraft-EULA akzeptierst:\nhttps://aka.ms/MinecraftEULA\n\nAkzeptieren?',
+            'Mojang requires you to accept the Minecraft EULA:\nhttps://aka.ms/MinecraftEULA\n\nAccept?'));
+        if (!ok) {
+          log(tr('EULA nicht akzeptiert – ohne geht der Server nicht.', 'EULA not accepted – the server cannot run without it.'));
+          return;
+        }
+        final f = File('$d$_p/eula.txt');
+        await f.parent.create(recursive: true);
+        await f.writeAsString('# accepted in ARM64 Server Manager – https://aka.ms/MinecraftEULA\neula=true\n');
+        log('✅ ${tr('EULA akzeptiert.', 'EULA accepted.')}');
+      }
+      // 3) Bedrock: Geyser legt seine Konfiguration erst beim ersten Start an
+      steps = setupSteps(img);
+      if (!steps[2].$3) {
+        final fg = actionWith(img, (a) => (a['cmd'] ?? '').contains('floodgate.sh'));
+        if (fg != null) {
+          if (!File('$d$_p/plugins/Geyser-Spigot/config.yml').existsSync()) {
+            step(tr('3/3 · Erster Start (dauert 1–3 Min.)…', '3/3 · First start (takes 1–3 min)…'));
+            final up = await startAndWaitUntilReady(img);
+            if (running.containsKey(img.id)) {
+              step(tr('3/3 · Stoppe wieder…', '3/3 · Stopping again…'));
+              await stopAndWait(img);
+            }
+            if (!up) {
+              log(tr('⚠️ Der Server ist beim ersten Start nicht hochgekommen – Ausgabe in der Konsole prüfen.',
+                  '⚠️ The server did not come up on first start – check the console output.'));
+            }
+          }
+          step(tr('3/3 · Bedrock freischalten…', '3/3 · Enabling Bedrock…'));
+          await runAction(img, tr('Bedrock-Spieler freischalten', 'Enable Bedrock players'), fg['cmd']!);
+        }
+      }
+      if (setupSteps(img).every((s) => s.$3)) {
+        log('🎉 ${tr('Fertig eingerichtet! Tippe auf „Starten“.', 'All set up! Tap "Start".')}');
+      }
+    } finally {
+      wizard.remove(img.id);
+      refresh();
+    }
+  }
+
+  Widget setupBox(ServerImage img) {
+    final steps = setupSteps(img);
+    final open = steps.where((s) => !s.$3).length;
+    final running = wizard[img.id];
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: _surfaceDark,
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: _orange.withValues(alpha: 0.6)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text('🧭 ${tr('Einrichtung', 'Setup')} – ${steps.length - open}/${steps.length}',
+              style: const TextStyle(fontWeight: FontWeight.bold, color: _orange)),
+          const SizedBox(height: 8),
+          for (final (i, st) in steps.indexed)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 6),
+              child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Text(st.$3 ? '✅' : '${i + 1}️⃣', style: const TextStyle(fontSize: 16)),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    Text(st.$1,
+                        style: TextStyle(
+                            fontWeight: FontWeight.w600,
+                            color: st.$3 ? Colors.white54 : Colors.white,
+                            decoration: st.$3 ? TextDecoration.lineThrough : null)),
+                    Text(st.$2, style: const TextStyle(fontSize: 11, color: Colors.white54)),
+                  ]),
+                ),
+              ]),
+            ),
+          const SizedBox(height: 4),
+          SizedBox(
+            width: double.infinity,
+            child: ElevatedButton.icon(
+              style: ElevatedButton.styleFrom(
+                  backgroundColor: _orange,
+                  foregroundColor: Colors.black,
+                  padding: const EdgeInsets.symmetric(vertical: 12)),
+              icon: running != null
+                  ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.black))
+                  : const Icon(Icons.auto_fix_high),
+              label: Text(running ??
+                  (open == steps.length
+                      ? tr('Alles automatisch einrichten', 'Set up everything automatically')
+                      : tr('Restliche Schritte erledigen', 'Finish the remaining steps'))),
+              onPressed: running != null || taskBusy.contains(img.id) ? null : () => runWizard(img),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// Erklärung + Symbol für bekannte Aktionen aus actions.json
+  (IconData, String, String) describe(ServerImage img, Map<String, String> a) {
+    final cmd = a['cmd'] ?? '';
+    final edit = a['edit'] ?? '';
+    if (cmd.contains('update.sh')) {
+      return (Icons.system_update, tr('Server aktualisieren', 'Update server'),
+          isPaper(img) ? tr('Neueste Minecraft-Version laden', 'Get the newest Minecraft version')
+                       : tr('Neue Version von minecraft.net', 'New version from minecraft.net'));
+    }
+    if (cmd.contains('backup.sh')) {
+      return (Icons.save, tr('Backup erstellen', 'Create backup'),
+          tr('Landet in Download/ARM64-Server-Manager', 'Saved to Download/ARM64-Server-Manager'));
+    }
+    if (edit.contains('server.properties')) {
+      return (Icons.tune, tr('Einstellungen', 'Settings'),
+          tr('Name, Spielmodus, Schwierigkeit, Spieler', 'Name, game mode, difficulty, players'));
+    }
+    if (edit.contains('launcher.properties')) {
+      return (Icons.memory, tr('Arbeitsspeicher', 'Memory (RAM)'),
+          tr('Wie viel RAM der Server bekommt', 'How much RAM the server gets'));
+    }
+    if (cmd.contains('eula.sh')) {
+      return (Icons.gavel, tr('EULA akzeptieren', 'Accept EULA'), tr('Pflicht von Mojang', 'Required by Mojang'));
+    }
+    if (cmd.contains('floodgate.sh')) {
+      return (Icons.phone_android, tr('Bedrock freischalten', 'Enable Bedrock'),
+          tr('Geyser neu einrichten', 'Set up Geyser again'));
+    }
+    return (a['edit'] != null ? Icons.settings : Icons.build, a['label']!, '');
+  }
+
+  Widget tile(IconData icon, String title, String sub, VoidCallback? onTap, {Color color = _blue}) {
+    return SizedBox(
+      width: 160,
+      child: Material(
+        color: _surfaceDark,
+        borderRadius: BorderRadius.circular(10),
+        child: InkWell(
+          borderRadius: BorderRadius.circular(10),
+          onTap: onTap,
+          child: Opacity(
+            opacity: onTap == null ? 0.45 : 1,
+            child: Padding(
+              padding: const EdgeInsets.all(10),
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Icon(icon, color: color, size: 22),
+                const SizedBox(height: 6),
+                Text(title, style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13)),
+                if (sub.isNotEmpty)
+                  Text(sub, style: const TextStyle(fontSize: 10.5, color: Colors.white54), maxLines: 2),
+              ]),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  List<Widget> cardBody(ServerImage img, bool isRunning, bool isBusy) {
+    final locked = isBusy || taskBusy.contains(img.id) || wizard.containsKey(img.id);
+    if (!img.installed) {
+      return [
+        SizedBox(
+          width: double.infinity,
+          child: ElevatedButton.icon(
+            style: ElevatedButton.styleFrom(
+                backgroundColor: _orange, foregroundColor: Colors.black, padding: const EdgeInsets.symmetric(vertical: 12)),
+            icon: const Icon(Icons.download),
+            label: Text(tr('Installieren', 'Install')),
+            onPressed: isBusy ? null : () => install(img),
+          ),
+        ),
+      ];
+    }
+    final steps = setupSteps(img);
+    final setupDone = steps.every((s) => s.$3);
+    final hidden = <String>{
+      if (isPaper(img)) ...['eula.sh', if (!setupDone) 'floodgate.sh'],
+    };
+    final acts = (actions[img.id] ?? const <Map<String, String>>[])
+        .where((a) => !hidden.any((h) => (a['cmd'] ?? '').contains(h)))
+        .toList();
+    return [
+      if (!setupDone && !isRunning) ...[setupBox(img), const SizedBox(height: 12)],
+      // Hauptknöpfe
+      Row(children: [
+        Expanded(
+          child: isRunning
+              ? ElevatedButton.icon(
+                  style: ElevatedButton.styleFrom(
+                      backgroundColor: _red, foregroundColor: Colors.black, padding: const EdgeInsets.symmetric(vertical: 12)),
+                  icon: const Icon(Icons.stop),
+                  label: Text(tr('Stoppen', 'Stop')),
+                  onPressed: wizard.containsKey(img.id) ? null : () => stopServer(img),
+                )
+              : ElevatedButton.icon(
+                  style: ElevatedButton.styleFrom(
+                      backgroundColor: _green, foregroundColor: Colors.black, padding: const EdgeInsets.symmetric(vertical: 12)),
+                  icon: const Icon(Icons.play_arrow),
+                  label: Text(tr('Starten', 'Start')),
+                  onPressed: locked || !canStart(img) ? null : () => startServer(img),
+                ),
+        ),
+        const SizedBox(width: 8),
+        ElevatedButton.icon(
+          style: ElevatedButton.styleFrom(
+              backgroundColor: _border, foregroundColor: Colors.white, padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 14)),
+          icon: const Icon(Icons.terminal),
+          label: Text(tr('Konsole', 'Console')),
+          onPressed: () => setState(() {
+            consoleTarget = img.id;
+            shellCwd = '';
+            tab = 1;
+          }),
+        ),
+      ]),
+      if (!canStart(img) && !isRunning)
+        Padding(
+          padding: const EdgeInsets.only(top: 6),
+          child: Text(tr('„Starten“ geht, sobald die Einrichtung fertig ist.', '"Start" works once setup is done.'),
+              style: const TextStyle(fontSize: 11, color: Colors.white54)),
+        ),
+      const SizedBox(height: 14),
+      Row(children: [
+        Text(tr('Verwalten', 'Manage'), style: const TextStyle(fontWeight: FontWeight.bold, color: Colors.white70)),
+        const SizedBox(width: 8),
+        if (isRunning)
+          Flexible(
+            child: Text(tr('– nur wenn der Server gestoppt ist', '– only while the server is stopped'),
+                style: const TextStyle(fontSize: 11, color: Colors.white38)),
+          ),
+      ]),
+      const SizedBox(height: 8),
+      Wrap(spacing: 8, runSpacing: 8, children: [
+        for (final a in acts)
+          () {
+            final (icon, title, sub) = describe(img, a);
+            final isUpdate = (a['cmd'] ?? '').contains('update.sh');
+            return tile(
+              icon,
+              title,
+              sub,
+              (isRunning || locked)
+                  ? null
+                  : () => a['edit'] != null
+                      ? openEditor(img, title, a['edit']!)
+                      : runAction(img, title, a['cmd']!,
+                          prompt: a['prompt'] == null
+                              ? null
+                              : (isUpdate && isPaper(img)
+                                  ? tr('Minecraft-Version: „latest“ = neueste, oder z. B. 1.21.8',
+                                      'Minecraft version: "latest" = newest, or e.g. 1.21.8')
+                                  : a['prompt']),
+                          suggestion: isUpdate && isPaper(img) ? 'latest' : null,
+                          exportDir: a['export']),
+              color: isUpdate ? _green : _blue,
+            );
+          }(),
+        tile(Icons.restore, tr('Backup einspielen', 'Restore backup'),
+            tr('Welt aus einer Sicherung zurückholen', 'Bring back a world from a backup'),
+            (isRunning || locked) ? null : () => restoreBackup(img)),
+      ]),
+    ];
   }
 
   Widget serversTab() {

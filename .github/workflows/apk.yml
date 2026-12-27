@@ -1,0 +1,78 @@
+# ARM64 Server Manager – baut die APK automatisch bei jeder Änderung an der App.
+# Fertige APK: Actions -> letzter Lauf -> Artifacts.
+#
+# Damit die APK als UPDATE über die installierte App geht (gleiche Signatur),
+# einmal den eigenen Debug-Schlüssel als Secret hinterlegen:
+#   Settings -> Secrets and variables -> Actions -> New repository secret
+#   Name: DEBUG_KEYSTORE_B64   Wert: base64 von %USERPROFILE%\.android\debug.keystore
+# Ohne Secret wird mit einem fremden Schlüssel gebaut (nur zum Testen auf einem anderen Handy).
+# von FGSeRaser – https://github.com/FGSeRaser
+name: APK bauen
+
+on:
+  push:
+    paths: ["android_app/**", ".github/workflows/apk.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      - name: Eigenen Schlüssel einsetzen (falls Secret vorhanden)
+        env:
+          KS: ${{ secrets.DEBUG_KEYSTORE_B64 }}
+        run: |
+          mkdir -p ~/.android
+          if [ -n "$KS" ]; then
+            echo "$KS" | base64 -d > ~/.android/debug.keystore
+            echo "SIGNATUR=eigen" >> "$GITHUB_ENV"
+            echo "✅ Eigener Debug-Schlüssel – APK geht als Update drüber."
+          else
+            echo "SIGNATUR=fremd" >> "$GITHUB_ENV"
+            echo "::warning::Kein DEBUG_KEYSTORE_B64-Secret – APK hat eine andere Signatur als deine installierte App."
+          fi
+
+      - name: Flutter-Projekt erzeugen und Repo-Dateien drüberlegen
+        run: |
+          flutter create --org com.arm64.servermanager --project-name android_app --platforms android build_app
+          cp -r android_app/lib android_app/assets android_app/pubspec.yaml build_app/
+          cp android_app/android/build.gradle.kts build_app/android/build.gradle.kts
+          cp android_app/android/app/src/main/AndroidManifest.xml build_app/android/app/src/main/AndroidManifest.xml
+          cp -r android_app/android/app/src/main/res/. build_app/android/app/src/main/res/
+          G=build_app/android/app/build.gradle.kts
+          # targetSdk 28 ist Absicht: ab API 29 darf die App proot/box64 nicht mehr ausführen
+          sed -i -E 's/targetSdk = .*/targetSdk = 28/' "$G"
+          sed -i -E 's/^android \{/android {\n    lint { disable.add("ExpiredTargetSdkVersion") }/' "$G"
+          grep -nE "targetSdk|lint|applicationId" "$G"
+
+      - name: Code prüfen
+        working-directory: build_app
+        run: |
+          flutter pub get
+          flutter analyze --no-fatal-infos --no-fatal-warnings lib
+
+      - name: APK bauen
+        working-directory: build_app
+        run: |
+          flutter build apk --release
+          cp build/app/outputs/flutter-apk/app-release.apk ../ARM64-Server-Manager.apk
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ARM64-Server-Manager-APK-${{ env.SIGNATUR }}
+          path: ARM64-Server-Manager.apk
