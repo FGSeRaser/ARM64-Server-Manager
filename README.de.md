@@ -10,7 +10,7 @@ Mach aus alten (auch defekten) Android-Handys Spieleserver. Fertiges **Image** l
 
 | | |
 |---|---|
-| 📱 App (APK) | [**ARM64-Server-Manager-v1.1.0.apk**](https://github.com/FGSeRaser/ARM64-Server-Manager/releases/download/v1.1.0/ARM64-Server-Manager-v1.1.0.apk) |
+| 📱 App (APK) | [**ARM64-Server-Manager (APK, latest)**](https://github.com/FGSeRaser/ARM64-Server-Manager/releases/latest) |
 | 🟩 Bedrock-Image | [**bedrock-full.tar.gz**](https://github.com/FGSeRaser/ARM64-Server-Manager/releases/download/v1.0.0/bedrock-full.tar.gz) |
 | ☕ Java + Bedrock (Paper) | [**paper-full.tar.gz**](https://github.com/FGSeRaser/ARM64-Server-Manager/releases/download/v1.0.0/paper-full.tar.gz) |
 
@@ -18,7 +18,11 @@ Mach aus alten (auch defekten) Android-Handys Spieleserver. Fertiges **Image** l
 - Images per Klick installieren: aus einer **lokalen Datei** oder einer **GitHub-Release-URL**
 - Start/Stop per Knopf, **interaktive Konsole** (Befehle an den Server oder Shell-Befehle)
 - **Vordergrunddienst**, damit Server 24/7 auch bei ausgeschaltetem Display laufen
-- Zusätzliche Knöpfe pro Image (z. B. *Download / Update server*, *Backup*), vom Image selbst definiert
+- 🧭 **Einrichtung mit einem Knopf** samt Checkliste – Download, EULA, erster Start und Bedrock-Freischaltung laufen automatisch
+- 🆕 **Automatische App-Updates** mit Patchnotes (ab v1.2.0)
+- Übersichtliche Server-Karte: große Start/Stop- und Konsolen-Knöpfe, erklärte Kacheln (Update, Einstellungen, RAM, Backup, Einspielen)
+- 💾 **Backups in jeden Ordner**, den du auswählst
+- Zusätzliche Knöpfe pro Image, vom Image selbst definiert (`actions.json`)
 - Deutsche / englische Oberfläche und Skript-Ausgaben
 - Mehrere Images nebeneinander
 
@@ -26,7 +30,7 @@ Mach aus alten (auch defekten) Android-Handys Spieleserver. Fertiges **Image** l
 Ein Image ist eine `.tar.gz` mit komplettem Ubuntu, [proot](https://proot-me.github.io/) (ohne Root), [box64](https://github.com/ptitSeb/box64) (führt x86_64-Server auf ARM64 aus) und dem Server. Die App entpackt es in ihren privaten Speicher und startet `start.sh`.
 
 ## Schnellstart (Nutzer)
-1. [**APK herunterladen**](https://github.com/FGSeRaser/ARM64-Server-Manager/releases/download/v1.1.0/ARM64-Server-Manager-v1.1.0.apk) (oder von der [Releases](../../releases)-Seite) und installieren („Unbekannte Apps installieren“ für Browser/Dateimanager erlauben).
+1. [**APK herunterladen**](https://github.com/FGSeRaser/ARM64-Server-Manager/releases/latest) (oder von der [Releases](../../releases)-Seite) und installieren („Unbekannte Apps installieren“ für Browser/Dateimanager erlauben).
 2. App öffnen. **Benachrichtigungen** erlauben und Akku auf **Unbeschränkt** stellen (nötig für 24/7).
 3. **Image hinzufügen** → *GitHub / URL* (Release-Link des Images einfügen) oder *Lokal* (heruntergeladene `.tar.gz` wählen).
 4. **Installieren** tippen und warten (mehrere hundert MB, nur einmal).
@@ -61,11 +65,10 @@ Ein Klick auf den Dateinamen lädt das Image direkt herunter. In der App kannst 
 > **Beide Images nutzen Port 19132 (UDP)**, auf demselben Handy darf also nur eines gleichzeitig laufen.
 
 ### Paper-Image (Java + Bedrock zusammen)
-1. Image installieren, dann **Download / Update server** tippen und `latest` (oder eine Version wie `1.21.8`) eingeben. Das lädt Paper, Geyser und Floodgate.
-2. Einmal **Start** (beendet sich selbst), **Accept EULA** tippen ([Minecraft-EULA](https://aka.ms/MinecraftEULA)), nochmal **Start**, auf `Done` warten und mit `stop` beenden.
-3. **Bedrock setup (Geyser)** tippen, dann **Start**. Damit können Bedrock-Spieler ohne Java-Konto beitreten, und NetherNet wird aktiviert (nötig für Bedrock 26.60+).
-4. Java-Spieler: `<Handy-IP>:25565`, Bedrock-Spieler: `<Handy-IP>`, Port `19132`.
-5. **RAM** stellt den Java-Speicher ein (Standard `2G`; bei Handys mit 4 GB eher `1G`-`1536M`).
+1. Image installieren und auf **Alles automatisch einrichten** tippen. Die App lädt Paper + Geyser + Floodgate, fragt die [Minecraft-EULA](https://aka.ms/MinecraftEULA) ab, startet den Server einmal und schaltet Bedrock-Spieler frei (NetherNet). Jeder Schritt bekommt ein ✅.
+2. **Starten** tippen.
+3. Java-Spieler: `<Handy-IP>:25565`, Bedrock-Spieler: `<Handy-IP>`, Port `19132`.
+4. **Arbeitsspeicher (RAM)** stellt den Java-Speicher ein (Standard `2G`; bei Handys mit 4 GB eher `1G`-`1536M`).
 
 Bedrock-Spieler haben kein Java-Konto, deshalb findet der normale Befehl `whitelist add` sie nicht. Die einfache Lösung, die funktioniert: Whitelist ausschalten (`whitelist off` in der Konsole und `white-list=false` unter **Settings**, damit es so bleibt). Floodgate hat zusätzlich einen eigenen Whitelist-Befehl, den ich nicht getestet habe. Für NetherNet brauchen Bedrock-Spieler TCP und UDP `19132` plus UDP `19133` (innerhalb von Tailscale nicht nötig).
 
