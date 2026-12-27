@@ -1311,7 +1311,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
       return chooseBackupTarget();
     }
     if (r == 'pick') {
-      final dir = await FilePicker.platform.getDirectoryPath(
+      final dir = await FilePicker.getDirectoryPath(
           dialogTitle: tr('Ordner für Backups wählen', 'Choose a folder for backups'));
       if (dir != null && dir.isNotEmpty && dir != '/') {
         backupDir = dir;
