@@ -6,7 +6,7 @@
 set -e
 export DEBIAN_FRONTEND=noninteractive TZ=Etc/UTC
 apt-get update
-apt-get install -y --no-install-recommends python3 python3-venv ca-certificates curl xz-utils zip unzip tzdata
+apt-get install -y --no-install-recommends python3 python3-venv ca-certificates curl xz-utils zip unzip tzdata libatomic1 libstdc++6
 if ! command -v node >/dev/null; then
   VER=$(curl -fsSL https://nodejs.org/dist/index.json | python3 -c 'import json,sys; print(next(r["version"] for r in json.load(sys.stdin) if r["lts"]))')
   echo "Lade Node.js $VER (linux-arm64)..."
@@ -19,4 +19,6 @@ fi
 apt-get clean
 rm -rf /var/lib/apt/lists/* /usr/share/doc/* /usr/share/man/* /usr/share/info/* /var/cache/apt/*
 find /usr/share/locale -mindepth 1 -maxdepth 1 ! -name 'de*' ! -name 'en*' ! -name 'locale.alias' -exec rm -rf {} + 2>/dev/null || true
+node --version >/dev/null || { echo "Node.js startet nicht – Installation abgebrochen."; exit 1; }
+npm --version >/dev/null || { echo "npm startet nicht – Installation abgebrochen."; exit 1; }
 echo "Python: $(python3 --version)  Node: $(node --version)  npm: $(npm --version)"
