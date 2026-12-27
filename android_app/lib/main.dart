@@ -1538,7 +1538,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
 
   Future<void> backupBot(ServerImage img, String id) async {
     if (!await chooseBackupTarget()) return;
-    await runAction(img, '💾 ${botName('${img.id}/$id')}', 'sh run.sh /usr/local/bin/Bot-Backup "$ACTION_INPUT"',
+    await runAction(img, '💾 ${botName('${img.id}/$id')}', 'sh run.sh /usr/local/bin/Bot-Backup "\$ACTION_INPUT"',
         input: id, exportDir: 'rootfs/root/backups');
   }
 
