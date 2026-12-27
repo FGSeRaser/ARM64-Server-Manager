@@ -9,6 +9,20 @@ set -e
 
 DISTRO="${1:-ubuntu}"
 PROFILE="${2:-bedrock}"
+# proot-distro 5.x: containers/<name>/rootfs – ältere Versionen: installed-rootfs/<name>
+PD="$PREFIX/var/lib/proot-distro"
+if [ -d "$PD/containers/$DISTRO/rootfs" ]; then
+  ROOTFS="$PD/containers/$DISTRO/rootfs"
+else
+  ROOTFS="$PD/installed-rootfs/$DISTRO"
+fi
+[ -d "$ROOTFS" ] || {
+  echo "Rootfs nicht gefunden: $ROOTFS"
+  echo "Installierte Container:"; proot-distro list 2>/dev/null | head -n 40
+  echo "Tipp: proot-distro install --name $DISTRO ubuntu"
+  exit 1
+}
+RNAME="$(basename "$ROOTFS")"
 case "$PROFILE" in
   bedrock)
     PKGS="wget unzip ca-certificates"; CHECK='command -v wget >/dev/null && command -v unzip >/dev/null'
@@ -26,13 +40,14 @@ case "$PROFILE" in
     # Bot-Skripte aus dem Repo-Ordner image-template/bots ins Ubuntu legen (falls daneben vorhanden)
     SRC="$(cd "$(dirname "$0")/.." 2>/dev/null && pwd)/image-template/bots"
     if [ -d "$SRC" ]; then
-      RF="$PREFIX/var/lib/proot-distro/installed-rootfs/$DISTRO"
-      for f in Bot-Run Bot-Add Bot-Backup Bot-Info; do cp "$SRC/$f" "$RF/usr/local/bin/$f" && chmod 755 "$RF/usr/local/bin/$f"; done
+      mkdir -p "$ROOTFS/usr/local/bin"
+      for f in Bot-Run Bot-Add Bot-Backup Bot-Info; do
+        cp "$SRC/$f" "$ROOTFS/usr/local/bin/$f" && chmod 755 "$ROOTFS/usr/local/bin/$f" || { echo "Kopieren fehlgeschlagen: $f"; exit 1; }
+      done
       echo "Bot-Skripte nach /usr/local/bin kopiert."
     fi ;;
   *) echo "Unbekanntes Profil: $PROFILE (bedrock, paper oder bots)"; exit 1 ;;
 esac
-ROOTFS="$PREFIX/var/lib/proot-distro/installed-rootfs/$DISTRO"
 OUT="$HOME/image-build"
 if [ -d "$HOME/storage/downloads" ]; then
   RESULT="$HOME/storage/downloads/$PROFILE-full.tar.gz"
@@ -42,7 +57,6 @@ else
   echo "Das Image landet vorerst in ~"
 fi
 
-[ -d "$ROOTFS" ] || { echo "Rootfs nicht gefunden: $ROOTFS"; exit 1; }
 [ -x "$PREFIX/bin/proot" ] || { echo "proot fehlt (pkg install proot)"; exit 1; }
 [ -f "$PREFIX/lib/libtalloc.so.2" ] || { echo "libtalloc.so.2 fehlt (pkg install libtalloc)"; exit 1; }
 [ -f "$PREFIX/libexec/proot/loader" ] || { echo "proot-loader fehlt"; exit 1; }
@@ -149,10 +163,10 @@ read -r -p "Namen, Leerzeichen getrennt (Enter = nichts ausschließen): " -a EXC
 EXCLUDE_ARGS=()
 # Always excluded: the Mojang server files and worlds, backups, private files
 for n in minecraft-server paper-server bots backups .npm .cache/pip .bash_history .ssh .cache .wget-hsts .viminfo .lesshst; do
-  EXCLUDE_ARGS+=(--exclude="$DISTRO/root/$n")
+  EXCLUDE_ARGS+=(--exclude="$RNAME/root/$n")
 done
 for n in "${EXCL[@]}"; do
-  EXCLUDE_ARGS+=(--exclude="$DISTRO/root/$n")
+  EXCLUDE_ARGS+=(--exclude="$RNAME/root/$n")
 done
 
 echo "Mache Ordner im Ubuntu lesbar (sonst bricht tar ab)..."
@@ -173,9 +187,9 @@ echo "  umgewandelt: $FIXED, defekt: $BROKEN"
 echo "[4/4] Packe Image (das dauert und braucht viel Platz)..."
 tar -czf "$RESULT" \
   "${EXCLUDE_ARGS[@]}" \
-  --transform "s,^$DISTRO,rootfs," \
+  --transform "s,^$RNAME,rootfs," \
   -C "$OUT" . \
-  -C "$(dirname "$ROOTFS")" "$DISTRO"
+  -C "$(dirname "$ROOTFS")" "$RNAME"
 
 echo "=================================================="
 echo " Fertig: $RESULT"
