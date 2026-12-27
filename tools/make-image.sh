@@ -62,7 +62,7 @@ fi
 [ -f "$PREFIX/libexec/proot/loader" ] || { echo "proot-loader fehlt"; exit 1; }
 
 echo "[0/4] Prüfe/installiere: $PKGS ..."
-proot-distro login "$DISTRO" -- bash -c "($CHECK) && [ -d /etc/ssl/certs ] || (apt-get update && apt-get install -y $PKGS)" || { echo "Installation fehlgeschlagen"; exit 1; }
+proot-distro login "$DISTRO" -- bash -c "($CHECK) && [ -d /etc/ssl/certs ] || (apt-get update && DEBIAN_FRONTEND=noninteractive TZ=Etc/UTC apt-get install -y $PKGS)" || { echo "Installation fehlgeschlagen"; exit 1; }
 # Skripte des Profils müssen im Ubuntu liegen:
 for c in "$START_CMD" "$UPDATE_CMD" "$BACKUP_CMD"; do
   [ -f "$ROOTFS$c" ] || { echo "Fehlt im Ubuntu: $c (Skript nach /usr/local/bin kopieren, chmod 755)"; exit 1; }
