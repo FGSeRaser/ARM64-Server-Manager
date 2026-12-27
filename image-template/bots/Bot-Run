@@ -1,0 +1,85 @@
+#!/bin/bash
+# Startet einen Bot aus /root/bots/<id> und hält ihn am Laufen (Neustart nach Absturz).
+# Aufruf: Bot-Run <id>      Sprache der Meldungen: APP_LANG=de|en
+# von FGSeRaser – https://github.com/FGSeRaser/ARM64-Server-Manager
+ID="$1"
+DIR="/root/bots/$ID"
+de() { [ "$APP_LANG" = "de" ]; }
+say() { if de; then echo "🤖 $1"; else echo "🤖 $2"; fi; }
+[ -n "$ID" ] && [ -f "$DIR/bot.json" ] || { say "Bot nicht gefunden: $ID" "Bot not found: $ID"; exit 2; }
+cd "$DIR" || exit 2
+mkdir -p data logs
+
+j() { python3 -c "import json,sys;print(json.load(open('bot.json')).get('$1','') or '')" 2>/dev/null; }
+LANGUAGE=$(j language); MAIN=$(j main); NAME=$(j name)
+[ -z "$NAME" ] && NAME="$ID"
+case "$LANGUAGE" in
+  python|py) LANGUAGE=python; [ -z "$MAIN" ] && MAIN=bot.py ;;
+  node|nodejs|js|javascript) LANGUAGE=node; [ -z "$MAIN" ] && MAIN=index.js ;;
+  *) say "bot.json: \"language\" muss \"python\" oder \"node\" sein." "bot.json: \"language\" must be \"python\" or \"node\"."; exit 2 ;;
+esac
+[ -f "$MAIN" ] || { say "Startdatei fehlt: $MAIN" "Start file missing: $MAIN"; exit 2; }
+
+# config.env einlesen (KEY=Wert, # = Kommentar) – ohne Shell-Tricks, Werte bleiben wie sie sind
+if [ -f config.env ]; then
+  while IFS= read -r line || [ -n "$line" ]; do
+    line="${line%$'\r'}"
+    case "$line" in ''|'#'*) continue ;; esac
+    key="${line%%=*}"; val="${line#*=}"
+    key="$(echo "$key" | tr -d '[:space:]')"
+    [[ "$key" =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]] || continue
+    export "$key=$val"
+  done < config.env
+fi
+for k in TOKEN DISCORD_TOKEN BOT_TOKEN; do
+  [ -n "${!k+x}" ] || continue      # Variable gar nicht in config.env -> egal
+  v="${!k}"
+  if { [ -z "$v" ] || [[ "$v" == *DEIN* ]] || [[ "$v" == *YOUR* ]]; }; then
+    say "Kein Token eingetragen – tippe beim Bot auf „Token & Einstellungen“." "No token set – tap \"Token & settings\" on the bot."
+    exit 3
+  fi
+done
+export DATA_DIR="$DIR/data" BOT_ID="$ID" BOT_NAME="$NAME" PYTHONUNBUFFERED=1
+
+# Abhängigkeiten nur installieren, wenn sich die Liste geändert hat
+deps() {
+  if [ "$LANGUAGE" = python ]; then
+    [ -d .venv ] || { say "Lege Python-Umgebung an…" "Creating Python environment…"; python3 -m venv .venv || return 1; }
+    if [ -f requirements.txt ]; then
+      H=$(sha256sum requirements.txt | cut -c1-16)
+      if [ "$(cat .venv/.deps 2>/dev/null)" != "$H" ]; then
+        say "Installiere Python-Pakete (einmalig, kann ein paar Minuten dauern)…" "Installing Python packages (once, may take a few minutes)…"
+        .venv/bin/pip install --disable-pip-version-check -q -r requirements.txt || return 1
+        echo "$H" > .venv/.deps
+      fi
+    fi
+  else
+    if [ -f package.json ]; then
+      H=$(sha256sum package.json | cut -c1-16)
+      if [ "$(cat node_modules/.deps 2>/dev/null)" != "$H" ]; then
+        say "Installiere Node-Pakete (einmalig, kann ein paar Minuten dauern)…" "Installing Node packages (once, may take a few minutes)…"
+        npm install --omit=dev --no-audit --no-fund --loglevel=error || return 1
+        mkdir -p node_modules && echo "$H" > node_modules/.deps
+      fi
+    fi
+  fi
+}
+deps || { say "Pakete konnten nicht installiert werden (Internet? Netzwerk-Berechtigung der App?)." "Could not install packages (internet? app network permission?)."; exit 4; }
+
+say "Starte $NAME ($LANGUAGE)…" "Starting $NAME ($LANGUAGE)…"
+WAIT=5; CRASHES=0
+while true; do
+  START=$(date +%s)
+  if [ "$LANGUAGE" = python ]; then .venv/bin/python "$MAIN"; else node "$MAIN"; fi 2>&1 | tee -a logs/bot.log
+  CODE=${PIPESTATUS[0]}
+  [ "$CODE" = 0 ] && { say "$NAME hat sich normal beendet." "$NAME exited normally."; exit 0; }
+  # Log klein halten
+  [ "$(stat -c %s logs/bot.log 2>/dev/null || echo 0)" -gt 2000000 ] && tail -n 2000 logs/bot.log > logs/bot.log.tmp && mv logs/bot.log.tmp logs/bot.log
+  [ $(( $(date +%s) - START )) -gt 120 ] && { WAIT=5; CRASHES=0; }
+  CRASHES=$((CRASHES + 1))
+  if [ "$CRASHES" -ge 10 ]; then
+    say "$NAME stürzt immer wieder ab – gebe auf. Siehe logs/bot.log." "$NAME keeps crashing – giving up. See logs/bot.log."; exit 5
+  fi
+  say "$NAME abgestürzt (Code $CODE) – Neustart in ${WAIT}s…" "$NAME crashed (code $CODE) – restarting in ${WAIT}s…"
+  sleep "$WAIT"; WAIT=$(( WAIT * 2 > 300 ? 300 : WAIT * 2 ))
+done

@@ -1,0 +1,11 @@
+#!/bin/bash
+# Sichert data/ und config.env eines Bots nach /root/backups. Aufruf: Bot-Backup <id>
+ID="$1"; DIR="/root/bots/$ID"
+[ -n "$ID" ] && [ -d "$DIR" ] || { echo "Bot not found: $ID"; exit 2; }
+cd "$DIR" || exit 2
+mkdir -p /root/backups data
+TS=$(date +"%Y-%m-%d_%H-%M-%S"); F="/root/backups/bot_${ID}_$TS.tar.gz"
+ITEMS=(data bot.json); [ -f config.env ] && ITEMS+=(config.env)
+tar -czf "$F" "${ITEMS[@]}"
+if [ "$APP_LANG" = "de" ]; then echo "💾 Backup gespeichert: $F"; else echo "💾 Backup saved: $F"; fi
+ls -1t /root/backups/bot_${ID}_*.tar.gz 2>/dev/null | tail -n +6 | while read -r old; do rm -f "$old"; done

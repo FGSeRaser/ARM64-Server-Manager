@@ -1,0 +1,65 @@
+#!/usr/bin/env python3
+# Installiert oder aktualisiert einen Bot aus einer .zip nach /root/bots/<id>.
+# Aufruf: Bot-Add /tmp/upload.zip
+# Bei einem Update bleiben data/, logs/, config.env, .venv und node_modules erhalten.
+# von FGSeRaser – https://github.com/FGSeRaser/ARM64-Server-Manager
+import json, os, re, shutil, sys, tempfile, zipfile
+
+DE = os.environ.get("APP_LANG", "de") == "de"
+def say(de, en): print(("🤖 " + de) if DE else ("🤖 " + en), flush=True)
+
+KEEP = {"data", "logs", "config.env", ".venv", "node_modules"}
+
+def main():
+    if len(sys.argv) < 2 or not os.path.isfile(sys.argv[1]):
+        say("Keine .zip angegeben.", "No .zip given."); return 2
+    tmp = tempfile.mkdtemp(prefix="bot-")
+    try:
+        with zipfile.ZipFile(sys.argv[1]) as z:
+            for m in z.namelist():                      # Schutz gegen ../-Pfade
+                p = os.path.realpath(os.path.join(tmp, m))
+                if not p.startswith(os.path.realpath(tmp) + os.sep) and p != os.path.realpath(tmp):
+                    say("Ungültige Datei in der .zip: " + m, "Invalid file in the .zip: " + m); return 2
+            z.extractall(tmp)
+    except zipfile.BadZipFile:
+        say("Das ist keine gültige .zip-Datei.", "This is not a valid .zip file."); return 2
+    # bot.json oben oder in genau einem Unterordner
+    root = tmp
+    if not os.path.isfile(os.path.join(root, "bot.json")):
+        subs = [d for d in os.listdir(root) if os.path.isdir(os.path.join(root, d)) and not d.startswith("__MACOSX")]
+        if len(subs) == 1 and os.path.isfile(os.path.join(root, subs[0], "bot.json")):
+            root = os.path.join(root, subs[0])
+        else:
+            say("bot.json fehlt – siehe docs/BOTS.md für die Ordnerstruktur.", "bot.json missing – see docs/BOTS.md for the folder layout."); return 2
+    try:
+        info = json.load(open(os.path.join(root, "bot.json"), encoding="utf-8"))
+    except Exception as e:
+        say(f"bot.json ist kaputt: {e}", f"bot.json is broken: {e}"); return 2
+    name = str(info.get("name") or os.path.basename(root)).strip()
+    lang = str(info.get("language", "")).lower()
+    if lang not in ("python", "py", "node", "nodejs", "js", "javascript"):
+        say('bot.json: "language" muss "python" oder "node" sein.', 'bot.json: "language" must be "python" or "node".'); return 2
+    bid = re.sub(r"[^a-z0-9_-]+", "-", str(info.get("id") or name).lower()).strip("-") or "bot"
+    dest = f"/root/bots/{bid}"
+    update = os.path.isdir(dest)
+    os.makedirs(dest, exist_ok=True)
+    for item in os.listdir(dest):                      # alte Programmdateien weg, Daten bleiben
+        if item in KEEP: continue
+        p = os.path.join(dest, item)
+        shutil.rmtree(p) if os.path.isdir(p) and not os.path.islink(p) else os.remove(p)
+    for item in os.listdir(root):
+        if item in ("data", "config.env") and os.path.exists(os.path.join(dest, item)):
+            continue                                    # eigene Daten/Token nicht überschreiben
+        s, d = os.path.join(root, item), os.path.join(dest, item)
+        if os.path.isdir(s): shutil.copytree(s, d, dirs_exist_ok=True)
+        else: shutil.copy2(s, d)
+    for d in ("data", "logs", "tools"):
+        os.makedirs(os.path.join(dest, d), exist_ok=True)
+    if update: say(f"„{name}“ aktualisiert – Daten und Token sind geblieben.", f'"{name}" updated – data and token were kept.')
+    else: say(f"„{name}“ installiert. Jetzt Token eintragen und starten.", f'"{name}" installed. Now set the token and start it.')
+    print("BOT_ID=" + bid, flush=True)
+    return 0
+
+if __name__ == "__main__":
+    try: sys.exit(main())
+    finally: pass

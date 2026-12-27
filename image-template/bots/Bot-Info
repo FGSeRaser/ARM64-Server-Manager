@@ -1,0 +1,5 @@
+#!/bin/bash
+# Zeigt, was im Bot-Image installiert ist.
+echo "Python: $(python3 --version 2>&1)"
+echo "Node:   $(node --version 2>&1)   npm: $(npm --version 2>&1)"
+echo "Bots:   $(ls /root/bots 2>/dev/null | tr '\n' ' ')"

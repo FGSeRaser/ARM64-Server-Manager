@@ -1,0 +1,9 @@
+{
+  "name": "Beispiel-Bot (Python)",
+  "id": "beispiel-python",
+  "language": "python",
+  "main": "bot.py",
+  "version": "1.0.0",
+  "description": "Antwortet auf /ping und zählt, wie oft er gepingt wurde (gespeichert in data/).",
+  "author": "FGSeRaser – https://github.com/FGSeRaser"
+}

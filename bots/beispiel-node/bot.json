@@ -1,0 +1,9 @@
+{
+  "name": "Beispiel-Bot (Node)",
+  "id": "beispiel-node",
+  "language": "node",
+  "main": "index.js",
+  "version": "1.0.0",
+  "description": "Antwortet auf /ping – Vorlage für discord.js-Bots.",
+  "author": "FGSeRaser – https://github.com/FGSeRaser"
+}

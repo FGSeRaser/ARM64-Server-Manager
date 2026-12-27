@@ -1,0 +1,21 @@
+{
+  "_info": "Bot-Katalog für den ARM64 Server Manager. Jeder Ordner in bots/ wird beim Release als <id>.zip angehängt. – FGSeRaser, https://github.com/FGSeRaser",
+  "bots": [
+    {
+      "id": "beispiel-python",
+      "icon": "🐍",
+      "name": "Beispiel-Bot (Python)",
+      "description": "/ping mit Latenz und Zähler – Vorlage für discord.py-Bots.",
+      "language": "Python · discord.py",
+      "zip": "https://github.com/FGSeRaser/ARM64-Server-Manager/releases/latest/download/beispiel-python.zip"
+    },
+    {
+      "id": "beispiel-node",
+      "icon": "🟩",
+      "name": "Beispiel-Bot (Node)",
+      "description": "/ping mit Latenz und Zähler – Vorlage für discord.js-Bots.",
+      "language": "Node · discord.js",
+      "zip": "https://github.com/FGSeRaser/ARM64-Server-Manager/releases/latest/download/beispiel-node.zip"
+    }
+  ]
+}

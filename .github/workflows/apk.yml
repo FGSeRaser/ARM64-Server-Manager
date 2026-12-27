@@ -15,7 +15,7 @@ name: APK bauen
 on:
   push:
     branches: ["**"]
-    paths: ["android_app/**", ".github/workflows/apk.yml", "docs/release-notes/**"]
+    paths: ["android_app/**", ".github/workflows/apk.yml", "docs/release-notes/**", "bots/**"]
   release:
     types: [published]
   workflow_dispatch:
@@ -107,13 +107,26 @@ jobs:
           name: ARM64-Server-Manager-APK-${{ env.SIGNATUR }}
           path: ${{ env.APK }}
 
+      - name: Bots aus bots/ als .zip packen (für den Bot-Katalog in der App)
+        if: github.ref_type == 'tag'
+        run: |
+          mkdir -p bot-zips
+          for d in bots/*/; do
+            [ -f "$d/bot.json" ] || continue
+            n=$(basename "$d")
+            (cd bots && zip -qr "../bot-zips/$n.zip" "$n" -x "$n/data/*" "$n/.venv/*" "$n/node_modules/*")
+            echo "📦 $n.zip"
+          done
+
       - name: Release veröffentlichen
         if: github.ref_type == 'tag'
         uses: softprops/action-gh-release@v2
         with:
           name: ARM64 Server Manager ${{ github.ref_name }}
           body_path: docs/release-notes/${{ github.ref_name }}.md
-          files: ${{ env.APK }}
+          files: |
+            ${{ env.APK }}
+            bot-zips/*.zip
           make_latest: true
 
       - name: Alte App-Releases aufräumen (v1.0.0 bleibt – dort liegen die Server-Images)

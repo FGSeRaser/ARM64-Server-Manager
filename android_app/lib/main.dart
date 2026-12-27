@@ -142,6 +142,15 @@ class _DashboardScreenState extends State<DashboardScreen> {
   /// Laufende Prozesse (Image-ID -> Prozess)
   final Map<String, Process> running = {};
 
+  /// Laufende Discord-Bots ("<Image-ID>/<Bot-ID>" -> Prozess)
+  final Map<String, Process> botProcs = {};
+
+  /// Bots, die beim App-Start automatisch starten ("<Image-ID>/<Bot-ID>")
+  final Set<String> autostartBots = {};
+
+  /// Bot-Katalog von GitHub (null = noch nicht geladen)
+  List<Map<String, dynamic>>? botCatalog;
+
   /// Beschäftigte Images (Image-ID -> Fortschritt 0..1, null = unbestimmt)
   final Map<String, double?> busy = {};
 
@@ -237,11 +246,14 @@ class _DashboardScreenState extends State<DashboardScreen> {
   Future<void> syncService() async {
     try {
       final active = await FlutterForegroundTask.isRunningService;
-      if (running.isEmpty) {
+      if (running.isEmpty && botProcs.isEmpty) {
         if (active) await FlutterForegroundTask.stopService();
         return;
       }
-      final names = running.keys.map((id) => byId(id)?.name ?? id).join(', ');
+      final names = [
+        ...running.keys.map((id) => byId(id)?.name ?? id),
+        ...botProcs.keys.map((k) => '🤖 ${botName(k)}'),
+      ].join(', ');
       final text = '${tr('Läuft', 'Running')}: $names';
       if (active) {
         await FlutterForegroundTask.updateService(
@@ -271,6 +283,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
         final data = jsonDecode(await cfg.readAsString()) as Map<String, dynamic>;
         isDe = data['isDe'] as bool? ?? true;
         backupDir = data['backupDir'] as String?;
+        autostartBots.addAll(((data['autostartBots'] as List?) ?? const []).map((e) => e.toString()));
         for (final e in (data['images'] as List? ?? [])) {
           images.add(ServerImage.fromJson(e as Map<String, dynamic>));
         }
@@ -292,6 +305,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
     }
     ready = true;
     checkForUpdate();
+    startAutostartBots();
     log(tr('Bereit. Installiere ein Image und starte es mit einem Klick.',
         'Ready. Install an image and start it with one tap.'));
     refresh();
@@ -304,6 +318,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
       await File('${baseDir.path}/config.json').writeAsString(jsonEncode({
         'isDe': isDe,
         if (backupDir != null) 'backupDir': backupDir,
+        'autostartBots': autostartBots.toList(),
         'images': images.map((e) => e.toJson()).toList(),
       }));
     } catch (e) {
@@ -1269,6 +1284,430 @@ class _DashboardScreenState extends State<DashboardScreen> {
     }
   }
 
+  // ----------------------------------------------------------- Discord-Bots
+
+  bool isBotImage(ServerImage img) =>
+      File('${serverPath(img)}/bot.sh').existsSync() ||
+      File('${serverPath(img)}/rootfs/usr/local/bin/Bot-Run').existsSync();
+
+  String botsDir(ServerImage img) => '${serverPath(img)}/rootfs/root/bots';
+
+  final Map<String, String> _botNames = {};
+  String botName(String key) => _botNames[key] ?? key.split('/').last;
+
+  /// Liest alle Bots aus rootfs/root/bots/*/bot.json
+  List<Map<String, String>> listBots(ServerImage img) {
+    final out = <Map<String, String>>[];
+    final dir = Directory(botsDir(img));
+    if (!dir.existsSync()) return out;
+    for (final d in dir.listSync().whereType<Directory>()) {
+      final id = d.uri.pathSegments.where((e) => e.isNotEmpty).last;
+      final f = File('${d.path}/bot.json');
+      if (!f.existsSync()) continue;
+      try {
+        final j = jsonDecode(f.readAsStringSync()) as Map<String, dynamic>;
+        final name = (j['name'] ?? id).toString();
+        _botNames['${img.id}/$id'] = name;
+        out.add({
+          'id': id,
+          'name': name,
+          'language': (j['language'] ?? '').toString(),
+          'description': (j['description'] ?? '').toString(),
+          'version': (j['version'] ?? '').toString(),
+        });
+      } catch (_) {
+        out.add({'id': id, 'name': id, 'language': '?', 'description': tr('bot.json ist kaputt', 'bot.json is broken'), 'version': ''});
+      }
+    }
+    out.sort((a, b) => a['name']!.toLowerCase().compareTo(b['name']!.toLowerCase()));
+    return out;
+  }
+
+  /// Steht noch der Platzhalter-Token in config.env?
+  bool botNeedsToken(ServerImage img, String id) {
+    final f = File('${botsDir(img)}/$id/config.env');
+    if (!f.existsSync()) return false;
+    final m = RegExp(r'^\s*(TOKEN|DISCORD_TOKEN|BOT_TOKEN)\s*=(.*)$', multiLine: true).firstMatch(f.readAsStringSync());
+    if (m == null) return false;
+    final v = m.group(2)!.trim();
+    return v.isEmpty || v.contains('DEIN') || v.contains('YOUR');
+  }
+
+  /// Installiert eine Bot-.zip (Datei) ins Image – vorhandene Daten/Token bleiben bei Updates.
+  Future<void> installBotZip(ServerImage img, String zipPath) async {
+    final tmp = File('${serverPath(img)}/rootfs/tmp/upload-bot.zip');
+    taskBusy.add(img.id);
+    refresh();
+    try {
+      await tmp.parent.create(recursive: true);
+      await File(zipPath).copy(tmp.path);
+      final code = await runInImage(img, ['/usr/local/bin/Bot-Add', '/tmp/upload-bot.zip'],
+          onOut: (l) {
+        if (!l.startsWith('BOT_ID=')) log(l);
+      });
+      if (code != 0) log('⚠️ ${tr('Bot konnte nicht installiert werden', 'Bot could not be installed')} (Exit $code)');
+    } catch (e) {
+      log('❌ Bot: $e');
+    } finally {
+      try {
+        if (tmp.existsSync()) await tmp.delete();
+      } catch (_) {}
+      taskBusy.remove(img.id);
+      refresh();
+    }
+  }
+
+  Future<void> addBotFromFile(ServerImage img) async {
+    try {
+      final PlatformFile? file = await FilePicker.pickFile(type: FileType.any);
+      if (file == null) return;
+      if (!file.name.toLowerCase().endsWith('.zip')) {
+        log(tr('⚠️ Bitte eine .zip mit deinem Bot-Ordner wählen (siehe Ordnerstruktur).',
+            '⚠️ Please choose a .zip containing your bot folder (see folder layout).'));
+        return;
+      }
+      var path = file.path;
+      if (path == null || !File(path).existsSync()) {
+        final t = File('${(await getTemporaryDirectory()).path}/${file.name}');
+        final sink = t.openWrite();
+        try {
+          await sink.addStream(file.readAsByteStream());
+        } finally {
+          await sink.close();
+        }
+        path = t.path;
+      }
+      await installBotZip(img, path);
+    } catch (e) {
+      log('❌ ${tr('Datei auswählen fehlgeschlagen', 'Picking the file failed')}: $e');
+    }
+  }
+
+  Future<void> loadBotCatalog() async {
+    final client = HttpClient()..connectionTimeout = const Duration(seconds: 15);
+    try {
+      final req = await client.getUrl(Uri.parse('https://raw.githubusercontent.com/$_repo/main/bots/catalog.json'));
+      req.headers.set('User-Agent', 'ARM64-Server-Manager/$appVersion');
+      final resp = await req.close();
+      final body = await resp.transform(utf8.decoder).join();
+      if (resp.statusCode != 200) throw HttpException('HTTP ${resp.statusCode}');
+      botCatalog = ((jsonDecode(body) as Map<String, dynamic>)['bots'] as List)
+          .map((e) => Map<String, dynamic>.from(e as Map))
+          .toList();
+    } catch (e) {
+      botCatalog = [];
+      log('⚠️ ${tr('Bot-Katalog nicht erreichbar', 'Bot catalog not reachable')}: $e');
+    } finally {
+      client.close();
+      refresh();
+    }
+  }
+
+  Future<void> installCatalogBot(ServerImage img, Map<String, dynamic> b) async {
+    final url = (b['zip'] ?? '').toString();
+    if (url.isEmpty) return;
+    final client = HttpClient()..connectionTimeout = const Duration(seconds: 20);
+    taskBusy.add(img.id);
+    refresh();
+    try {
+      log('⬇️ ${b['name']}…');
+      final req = await client.getUrl(Uri.parse(url));
+      req.followRedirects = true;
+      req.maxRedirects = 8;
+      final resp = await req.close();
+      if (resp.statusCode != 200) throw HttpException('HTTP ${resp.statusCode}');
+      final t = File('${(await getTemporaryDirectory()).path}/catalog-bot.zip');
+      final sink = t.openWrite();
+      try {
+        await sink.addStream(resp);
+      } finally {
+        await sink.close();
+      }
+      taskBusy.remove(img.id);
+      await installBotZip(img, t.path);
+    } catch (e) {
+      log('❌ ${b['name']}: $e');
+    } finally {
+      client.close();
+      taskBusy.remove(img.id);
+      refresh();
+    }
+  }
+
+  Future<void> showBotCatalog(ServerImage img) async {
+    if (botCatalog == null || botCatalog!.isEmpty) await loadBotCatalog();
+    if (!mounted) return;
+    final list = botCatalog ?? const [];
+    await showModalBottomSheet(
+      context: context,
+      backgroundColor: _surface,
+      isScrollControlled: true,
+      builder: (ctx) => DraggableScrollableSheet(
+        expand: false,
+        initialChildSize: 0.6,
+        builder: (_, sc) => ListView(
+          controller: sc,
+          padding: const EdgeInsets.all(16),
+          children: [
+            Text('🛒 ${tr('Fertige Bots', 'Ready-made bots')}',
+                style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: _green)),
+            const SizedBox(height: 4),
+            Text(tr('Installieren, Token eintragen, starten.', 'Install, set the token, start.'),
+                style: const TextStyle(fontSize: 12, color: Colors.white54)),
+            const SizedBox(height: 12),
+            if (list.isEmpty) Text(tr('Gerade keine Bots verfügbar.', 'No bots available right now.')),
+            for (final b in list)
+              Card(
+                color: _surfaceDark,
+                child: ListTile(
+                  leading: Text((b['icon'] ?? '🤖').toString(), style: const TextStyle(fontSize: 26)),
+                  title: Text((b['name'] ?? '').toString()),
+                  subtitle: Text('${b['description'] ?? ''}\n${b['language'] ?? ''}',
+                      style: const TextStyle(fontSize: 11.5)),
+                  isThreeLine: true,
+                  trailing: IconButton(
+                    icon: const Icon(Icons.download, color: _green),
+                    onPressed: () {
+                      Navigator.pop(ctx);
+                      installCatalogBot(img, b);
+                    },
+                  ),
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Future<void> startBot(ServerImage img, String id) async {
+    final key = '${img.id}/$id';
+    if (botProcs.containsKey(key)) return;
+    final dir = serverPath(img);
+    try {
+      await requestBackgroundPermissions();
+      await Directory('$dir/tmp').create(recursive: true);
+      final name = botName(key);
+      log('▶️ 🤖 ${tr('Starte', 'Starting')} $name…');
+      final p = await Process.start(
+        '/system/bin/sh',
+        File('$dir/bot.sh').existsSync() ? ['bot.sh', id] : ['run.sh', '/usr/local/bin/Bot-Run', id],
+        workingDirectory: dir,
+        environment: {'HOME': dir, 'TMPDIR': '$dir/tmp', 'SERVER_DIR': dir, 'APP_LANG': isDe ? 'de' : 'en'},
+      );
+      p.stdin.done.catchError((_) {});
+      botProcs[key] = p;
+      refresh();
+      await syncService();
+      const dec = Utf8Decoder(allowMalformed: true);
+      p.stdout.transform(dec).transform(const LineSplitter()).listen((l) => log('[$name] $l'));
+      p.stderr.transform(dec).transform(const LineSplitter()).listen((l) => log('[$name] $l'));
+      p.exitCode.then((code) {
+        botProcs.remove(key);
+        log('⏹️ 🤖 $name ${tr('beendet', 'stopped')} (Exit $code)');
+        refresh();
+        syncService();
+      });
+    } catch (e) {
+      log('❌ Bot: $e');
+    }
+  }
+
+  void stopBot(ServerImage img, String id) {
+    final key = '${img.id}/$id';
+    final p = botProcs[key];
+    if (p == null) return;
+    log('⏹️ 🤖 ${tr('Stoppe', 'Stopping')} ${botName(key)}…');
+    p.kill(ProcessSignal.sigterm);
+    Future.delayed(const Duration(seconds: 10), () {
+      if (botProcs[key] == p) p.kill(ProcessSignal.sigkill);
+    });
+  }
+
+  Future<void> editBotConfig(ServerImage img, String id) async {
+    final f = File('${botsDir(img)}/$id/config.env');
+    if (!f.existsSync()) {
+      await f.writeAsString('# ${tr('Einstellungen des Bots', 'Bot settings')}\nTOKEN=\n');
+    }
+    await openEditor(img, '🔑 ${botName('${img.id}/$id')}', 'rootfs/root/bots/$id/config.env');
+    if (botProcs.containsKey('${img.id}/$id')) {
+      log('ℹ️ ${tr('Bot neu starten, damit die Änderung wirkt.', 'Restart the bot for the change to take effect.')}');
+    }
+    refresh();
+  }
+
+  Future<void> backupBot(ServerImage img, String id) async {
+    if (!await chooseBackupTarget()) return;
+    await runAction(img, '💾 ${botName('${img.id}/$id')}', 'sh run.sh /usr/local/bin/Bot-Backup "$ACTION_INPUT"',
+        input: id, exportDir: 'rootfs/root/backups');
+  }
+
+  Future<void> removeBot(ServerImage img, String id) async {
+    final key = '${img.id}/$id';
+    if (!await confirm(tr('„${botName(key)}“ mit allen Daten löschen? (Vorher ein Backup machen!)',
+        'Delete "${botName(key)}" with all its data? (Make a backup first!)'))) {
+      return;
+    }
+    if (botProcs.containsKey(key)) {
+      stopBot(img, id);
+      await botProcs[key]?.exitCode.timeout(const Duration(seconds: 15), onTimeout: () => -1);
+    }
+    try {
+      await Directory('${botsDir(img)}/$id').delete(recursive: true);
+      autostartBots.remove(key);
+      await saveConfig();
+      log('🗑️ ${botName(key)} ${tr('gelöscht', 'deleted')}');
+    } catch (e) {
+      log('❌ $e');
+    }
+    refresh();
+  }
+
+  Future<void> startAutostartBots() async {
+    for (final key in autostartBots.toList()) {
+      final parts = key.split('/');
+      if (parts.length != 2) continue;
+      final img = byId(parts[0]);
+      if (img == null || !img.installed || !Directory('${botsDir(img)}/${parts[1]}').existsSync()) continue;
+      listBots(img);
+      await startBot(img, parts[1]);
+    }
+  }
+
+  Widget botRow(ServerImage img, Map<String, String> b) {
+    final id = b['id']!;
+    final key = '${img.id}/$id';
+    final on = botProcs.containsKey(key);
+    final needsToken = botNeedsToken(img, id);
+    final lang = b['language']!.toLowerCase().startsWith('py') ? '🐍 Python' : '🟩 Node';
+    final locked = taskBusy.contains(img.id);
+    Widget small(IconData icon, String label, VoidCallback? onTap, {Color color = _blue}) => TextButton.icon(
+          style: TextButton.styleFrom(
+              foregroundColor: color, padding: const EdgeInsets.symmetric(horizontal: 8), visualDensity: VisualDensity.compact),
+          icon: Icon(icon, size: 18),
+          label: Text(label, style: const TextStyle(fontSize: 12)),
+          onPressed: onTap,
+        );
+    return Container(
+      margin: const EdgeInsets.only(bottom: 8),
+      padding: const EdgeInsets.fromLTRB(12, 10, 4, 4),
+      decoration: BoxDecoration(
+        color: _surfaceDark,
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: on ? _green.withValues(alpha: 0.7) : _border),
+      ),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Row(children: [
+          Text(on ? '🟢' : '⚪'),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(b['name']!, style: const TextStyle(fontWeight: FontWeight.bold)),
+          ),
+          Text('$lang${b['version']!.isNotEmpty ? ' · v${b['version']}' : ''}',
+              style: const TextStyle(fontSize: 11, color: Colors.white54)),
+          PopupMenuButton<String>(
+            onSelected: (v) async {
+              if (v == 'auto') {
+                autostartBots.contains(key) ? autostartBots.remove(key) : autostartBots.add(key);
+                await saveConfig();
+                refresh();
+              } else if (v == 'remove') {
+                await removeBot(img, id);
+              }
+            },
+            itemBuilder: (_) => [
+              CheckedPopupMenuItem(
+                  value: 'auto',
+                  checked: autostartBots.contains(key),
+                  child: Text(tr('Beim App-Start automatisch starten', 'Start automatically with the app'))),
+              PopupMenuItem(value: 'remove', child: Text(tr('Bot löschen', 'Delete bot'))),
+            ],
+          ),
+        ]),
+        if (b['description']!.isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.only(top: 2, right: 8),
+            child: Text(b['description']!, style: const TextStyle(fontSize: 11.5, color: Colors.white60)),
+          ),
+        if (needsToken)
+          Padding(
+            padding: const EdgeInsets.only(top: 6, right: 8),
+            child: Text('🔑 ${tr('Noch kein Token – zuerst „Token“ antippen.', 'No token yet – tap "Token" first.')}',
+                style: const TextStyle(fontSize: 11.5, color: _orange)),
+          ),
+        Wrap(children: [
+          on
+              ? small(Icons.stop, tr('Stoppen', 'Stop'), () => stopBot(img, id), color: _red)
+              : small(Icons.play_arrow, tr('Starten', 'Start'), (locked || needsToken) ? null : () => startBot(img, id),
+                  color: _green),
+          small(Icons.key, 'Token', locked ? null : () => editBotConfig(img, id), color: needsToken ? _orange : _blue),
+          small(Icons.article_outlined, 'Log', () => setState(() => tab = 1)),
+          small(Icons.save, 'Backup', (locked || on) ? null : () => backupBot(img, id)),
+        ]),
+      ]),
+    );
+  }
+
+  List<Widget> botsBody(ServerImage img) {
+    final bots = listBots(img);
+    final locked = taskBusy.contains(img.id) || busy.containsKey(img.id);
+    return [
+      Row(children: [
+        Text('🤖 ${tr('Deine Bots', 'Your bots')} (${bots.length})',
+            style: const TextStyle(fontWeight: FontWeight.bold, color: Colors.white70)),
+        const Spacer(),
+        if (locked) const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2)),
+      ]),
+      const SizedBox(height: 8),
+      if (bots.isEmpty)
+        Container(
+          width: double.infinity,
+          padding: const EdgeInsets.all(12),
+          margin: const EdgeInsets.only(bottom: 8),
+          decoration: BoxDecoration(color: _surfaceDark, borderRadius: BorderRadius.circular(10)),
+          child: Text(
+            tr('Noch kein Bot. Lade einen fertigen Bot aus dem Katalog oder deinen eigenen als .zip:\n\n'
+                    'MeinBot/\n  bot.json        Name, Sprache (python/node), Startdatei\n  config.env      TOKEN=… und Einstellungen\n'
+                    '  requirements.txt / package.json\n  bot.py / index.js\n  data/           Daten (werden gesichert)\n  tools/          eigene Skripte',
+                'No bot yet. Get a ready-made bot from the catalog or upload your own as .zip:\n\n'
+                    'MyBot/\n  bot.json        name, language (python/node), start file\n  config.env      TOKEN=… and settings\n'
+                    '  requirements.txt / package.json\n  bot.py / index.js\n  data/           data (gets backed up)\n  tools/          your own scripts'),
+            style: const TextStyle(fontSize: 11.5, fontFamily: 'monospace', color: Colors.white70),
+          ),
+        ),
+      for (final b in bots) botRow(img, b),
+      const SizedBox(height: 4),
+      Row(children: [
+        Expanded(
+          child: ElevatedButton.icon(
+            style: ElevatedButton.styleFrom(
+                backgroundColor: _blue, foregroundColor: Colors.black, padding: const EdgeInsets.symmetric(vertical: 12)),
+            icon: const Icon(Icons.upload_file),
+            label: Text(tr('Eigener Bot (.zip)', 'Own bot (.zip)')),
+            onPressed: locked ? null : () => addBotFromFile(img),
+          ),
+        ),
+        const SizedBox(width: 8),
+        Expanded(
+          child: ElevatedButton.icon(
+            style: ElevatedButton.styleFrom(
+                backgroundColor: _green, foregroundColor: Colors.black, padding: const EdgeInsets.symmetric(vertical: 12)),
+            icon: const Icon(Icons.storefront),
+            label: Text(tr('Fertige Bots', 'Ready bots')),
+            onPressed: locked ? null : () => showBotCatalog(img),
+          ),
+        ),
+      ]),
+      Padding(
+        padding: const EdgeInsets.only(top: 6),
+        child: Text(
+            tr('Gleiche .zip nochmal hochladen = Update. Daten und Token bleiben.',
+                'Uploading the same .zip again = update. Data and token are kept.'),
+            style: const TextStyle(fontSize: 11, color: Colors.white38)),
+      ),
+    ];
+  }
+
   // ------------------------------------------------------------- Backup-Ziel
 
   String get backupTargetLabel =>
@@ -1486,12 +1925,15 @@ class _DashboardScreenState extends State<DashboardScreen> {
   Widget imageCard(ServerImage img) {
     final isRunning = running.containsKey(img.id);
     final isBusy = busy.containsKey(img.id);
-    final status = isRunning
-        ? tr('Läuft', 'Running')
-        : img.installed
-            ? tr('Installiert', 'Installed')
-            : tr('Nicht installiert', 'Not installed');
-    final statusColor = isRunning ? _green : (img.installed ? _blue : _grey);
+    final botsOn = botProcs.keys.where((k) => k.startsWith('${img.id}/')).length;
+    final status = botsOn > 0
+        ? tr('$botsOn Bot${botsOn == 1 ? '' : 's'} online', '$botsOn bot${botsOn == 1 ? '' : 's'} online')
+        : isRunning
+            ? tr('Läuft', 'Running')
+            : img.installed
+                ? tr('Installiert', 'Installed')
+                : tr('Nicht installiert', 'Not installed');
+    final statusColor = (isRunning || botsOn > 0) ? _green : (img.installed ? _blue : _grey);
 
     return Card(
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
@@ -1851,6 +2293,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
         ),
       ];
     }
+    if (isBotImage(img)) return botsBody(img);
     final steps = setupSteps(img);
     final setupDone = steps.every((s) => s.$3);
     final hidden = <String>{

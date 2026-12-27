@@ -3,7 +3,7 @@
 # ARM64 Server Manager (Ubuntu + box64 + Bedrock + proot + Start-Skripte).
 #
 # Aufruf in Termux:   bash make-image.sh [distro-name] [profil]
-#   profil: bedrock (Standard) oder paper (Java + Bedrock über Geyser)
+#   profil: bedrock (Standard), paper (Java + Bedrock über Geyser) oder bots (Discord-Bots, Python + Node)
 # Ergebnis:           ~/storage/downloads/<profil>-full.tar.gz
 set -e
 
@@ -18,7 +18,19 @@ case "$PROFILE" in
     PKGS="openjdk-25-jre-headless curl jq ca-certificates"; CHECK='command -v java >/dev/null && command -v curl >/dev/null && command -v jq >/dev/null'
     START_CMD=/usr/local/bin/Paper-Run; UPDATE_CMD=/usr/local/bin/Paper-Update; BACKUP_CMD=/usr/local/bin/Paper-Backup
     SERVER_DIR_NAME=paper-server ;;
-  *) echo "Unbekanntes Profil: $PROFILE (bedrock oder paper)"; exit 1 ;;
+  bots)
+    PKGS="python3 python3-venv python3-pip nodejs npm zip unzip ca-certificates"
+    CHECK='command -v python3 >/dev/null && python3 -c "import venv,ensurepip" 2>/dev/null && command -v node >/dev/null && command -v npm >/dev/null'
+    START_CMD=/usr/local/bin/Bot-Info; UPDATE_CMD=/usr/local/bin/Bot-Add; BACKUP_CMD=/usr/local/bin/Bot-Backup
+    SERVER_DIR_NAME=bots
+    # Bot-Skripte aus dem Repo-Ordner image-template/bots ins Ubuntu legen (falls daneben vorhanden)
+    SRC="$(cd "$(dirname "$0")/.." 2>/dev/null && pwd)/image-template/bots"
+    if [ -d "$SRC" ]; then
+      RF="$PREFIX/var/lib/proot-distro/installed-rootfs/$DISTRO"
+      for f in Bot-Run Bot-Add Bot-Backup Bot-Info; do cp "$SRC/$f" "$RF/usr/local/bin/$f" && chmod 755 "$RF/usr/local/bin/$f"; done
+      echo "Bot-Skripte nach /usr/local/bin kopiert."
+    fi ;;
+  *) echo "Unbekanntes Profil: $PROFILE (bedrock, paper oder bots)"; exit 1 ;;
 esac
 ROOTFS="$PREFIX/var/lib/proot-distro/installed-rootfs/$DISTRO"
 OUT="$HOME/image-build"
@@ -95,8 +107,16 @@ done
 printf '#!/system/bin/sh\nD="$(cd "$(dirname "$0")" && pwd)"\nexec sh "$D/run.sh" /usr/local/bin/Paper-Eula\n' > "$OUT/eula.sh"
 printf '#!/system/bin/sh\nD="$(cd "$(dirname "$0")" && pwd)"\nexec sh "$D/run.sh" /usr/local/bin/Paper-Floodgate\n' > "$OUT/floodgate.sh"
 
+# Bot-Image: Bots werden in der App hinzugefügt, gestartet und gesichert
+if [ "$PROFILE" = "bots" ]; then
+  printf '#!/system/bin/sh\nD="$(cd "$(dirname "$0")" && pwd)"\nexec sh "$D/run.sh" /usr/local/bin/Bot-Run "$@"\n' > "$OUT/bot.sh"
+cat > "$OUT/actions.json" <<'EOF'
+[
+  {"label": "Info", "cmd": "sh start.sh"}
+]
+EOF
 # Knöpfe, die die App zusätzlich anzeigt
-if [ "$PROFILE" = "paper" ]; then
+elif [ "$PROFILE" = "paper" ]; then
 cat > "$OUT/actions.json" <<'EOF'
 [
   {"label": "Download / Update server", "cmd": "sh update.sh \"$ACTION_INPUT\"", "prompt": "Minecraft version (latest = newest, or e.g. 1.21.8)"},
@@ -128,7 +148,7 @@ echo "Was soll NICHT ins Image (z. B. Killing-Floor- oder Steam-Ordner)?"
 read -r -p "Namen, Leerzeichen getrennt (Enter = nichts ausschließen): " -a EXCL
 EXCLUDE_ARGS=()
 # Always excluded: the Mojang server files and worlds, backups, private files
-for n in minecraft-server paper-server backups .bash_history .ssh .cache .wget-hsts .viminfo .lesshst; do
+for n in minecraft-server paper-server bots backups .npm .cache/pip .bash_history .ssh .cache .wget-hsts .viminfo .lesshst; do
   EXCLUDE_ARGS+=(--exclude="$DISTRO/root/$n")
 done
 for n in "${EXCL[@]}"; do
