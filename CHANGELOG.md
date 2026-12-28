@@ -1,5 +1,10 @@
 # Changelog
 
+## v1.3.0
+- Discord bot hosting: bot image (Python + Node.js LTS), bring-your-own-bot .zip with fixed folder layout (docs/BOTS.md), in-app bot catalog, masked token entry, auto package install, crash restart, autostart, backup, update by re-upload.
+- Quick pick of the ready images when adding an image.
+- make-image.sh: proot-distro 5.x, profile `bots`, dedupe identical files (618 MB → 108 MB).
+
 ## v1.2.0
 - One-tap setup wizard (download, EULA, first start, Bedrock/Geyser) with a checklist; Start is enabled once the server is ready.
 - In-app auto update: checks GitHub releases on start, shows patch notes, downloads and installs the APK.

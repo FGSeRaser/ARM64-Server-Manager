@@ -52,7 +52,7 @@ const _red = Color(0xFFF38BA8);
 const _grey = Color(0xFF9399B2);
 
 /// Muss zur Release-Nummer passen (der Release-Workflow prüft das).
-const appVersion = '1.2.0';
+const appVersion = '1.3.0';
 const _repo = 'FGSeRaser/ARM64-Server-Manager';
 
 /// "v1.10.2" > "v1.9.9"
@@ -66,6 +66,14 @@ bool isNewer(String remote, String local) {
   }
   return false;
 }
+
+/// Fertige Images zur Schnellwahl beim Hinzufügen (liegen im Release v1.0.0)
+const _imgBase = 'https://github.com/FGSeRaser/ARM64-Server-Manager/releases/download/v1.0.0';
+const _presetImages = [
+  ('🟩', 'Minecraft Bedrock', '$_imgBase/bedrock-full.tar.gz'),
+  ('☕', 'Minecraft Java + Bedrock', '$_imgBase/paper-full.tar.gz'),
+  ('🤖', 'Discord-Bots', '$_imgBase/bots-full.tar.gz'),
+];
 
 const _defaultBedrockUrl =
     'https://github.com/FGSeRaser/ARM64-Server-Manager/releases/download/v1.0.0/bedrock-full.tar.gz';
@@ -1141,6 +1149,24 @@ class _DashboardScreenState extends State<DashboardScreen> {
                     onSelectionChanged: (s) => setD(() => type = s.first),
                   ),
                   const SizedBox(height: 16),
+                  if (type == 'url' && existing == null) ...[
+                    Text(tr('Schnellwahl:', 'Quick pick:'), style: const TextStyle(fontSize: 12, color: Colors.white54)),
+                    const SizedBox(height: 6),
+                    Wrap(spacing: 6, runSpacing: 6, children: [
+                      for (final (icon, label, url) in _presetImages)
+                        ChoiceChip(
+                          label: Text('$icon $label', style: const TextStyle(fontSize: 12)),
+                          selected: urlC.text == url,
+                          onSelected: (_) => setD(() {
+                            urlC.text = url;
+                            if (nameC.text.trim().isEmpty || _presetImages.any((e) => e.$2 == nameC.text)) {
+                              nameC.text = label;
+                            }
+                          }),
+                        ),
+                    ]),
+                    const SizedBox(height: 12),
+                  ],
                   if (type == 'url')
                     TextField(
                       controller: urlC,

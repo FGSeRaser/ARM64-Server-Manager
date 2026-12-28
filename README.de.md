@@ -13,6 +13,7 @@ Mach aus alten (auch defekten) Android-Handys Spieleserver. Fertiges **Image** l
 | 📱 App (APK) | [**ARM64-Server-Manager (APK, latest)**](https://github.com/FGSeRaser/ARM64-Server-Manager/releases/latest) |
 | 🟩 Bedrock-Image | [**bedrock-full.tar.gz**](https://github.com/FGSeRaser/ARM64-Server-Manager/releases/download/v1.0.0/bedrock-full.tar.gz) |
 | ☕ Java + Bedrock (Paper) | [**paper-full.tar.gz**](https://github.com/FGSeRaser/ARM64-Server-Manager/releases/download/v1.0.0/paper-full.tar.gz) |
+| 🤖 Discord-Bots (Python + Node) | [**bots-full.tar.gz**](https://github.com/FGSeRaser/ARM64-Server-Manager/releases/download/v1.0.0/bots-full.tar.gz) · [Anleitung](docs/BOTS.md) |
 
 ## Funktionen
 - Images per Klick installieren: aus einer **lokalen Datei** oder einer **GitHub-Release-URL**
@@ -22,6 +23,7 @@ Mach aus alten (auch defekten) Android-Handys Spieleserver. Fertiges **Image** l
 - 🆕 **Automatische App-Updates** mit Patchnotes (ab v1.2.0)
 - Übersichtliche Server-Karte: große Start/Stop- und Konsolen-Knöpfe, erklärte Kacheln (Update, Einstellungen, RAM, Backup, Einspielen)
 - 💾 **Backups in jeden Ordner**, den du auswählst
+- 🤖 **Discord-Bots 24/7 hosten** – eigener Bot als .zip oder fertige Bots aus dem Katalog, Token eintragen, starten ([Anleitung](docs/BOTS.md))
 - Zusätzliche Knöpfe pro Image, vom Image selbst definiert (`actions.json`)
 - Deutsche / englische Oberfläche und Skript-Ausgaben
 - Mehrere Images nebeneinander
