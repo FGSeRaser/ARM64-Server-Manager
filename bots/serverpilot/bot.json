@@ -1,0 +1,9 @@
+{
+  "name": "ServerPilot",
+  "id": "serverpilot",
+  "language": "python",
+  "main": "bot.py",
+  "version": "1.0.0",
+  "description": "Management bot like MEE6, ProBot & FlaviBot – logs, live server status, server backup & clone, welcome cards, levels, moderation, AutoMod, role buttons, tickets, giveaways, temp voice.",
+  "author": "FGSeRaser – https://github.com/FGSeRaser"
+}

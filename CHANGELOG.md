@@ -1,5 +1,8 @@
 # Changelog
 
+## v1.3.1
+- Catalog bots: ServerPilot (management bot: logs, status, backup & clone, welcome, levels, moderation, AutoMod, role buttons, tickets, giveaways, temp voice) and WOS State Bot English edition.
+
 ## v1.3.0
 - Discord bot hosting: bot image (Python + Node.js LTS), bring-your-own-bot .zip with fixed folder layout (docs/BOTS.md), in-app bot catalog, masked token entry, auto package install, crash restart, autostart, backup, update by re-upload.
 - Quick pick of the ready images when adding an image.

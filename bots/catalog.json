@@ -2,6 +2,22 @@
   "_info": "Bot-Katalog für den ARM64 Server Manager. Jeder Ordner in bots/ wird beim Release als <id>.zip angehängt. – FGSeRaser, https://github.com/FGSeRaser",
   "bots": [
     {
+      "id": "serverpilot",
+      "icon": "🧭",
+      "name": "ServerPilot",
+      "description": "Management bot like MEE6, ProBot & FlaviBot: logs, live status, server backup & clone, welcome cards, levels, moderation, AutoMod, role buttons, tickets, giveaways, temp voice.",
+      "language": "Python · discord.py",
+      "zip": "https://github.com/FGSeRaser/ARM64-Server-Manager/releases/latest/download/serverpilot.zip"
+    },
+    {
+      "id": "wos-state-bot",
+      "icon": "❄️",
+      "name": "WOS State Bot (English)",
+      "description": "Whiteout Survival: auto gift codes for everyone, SvS planner & ministers, daily event plan with reminders, bear trap stats, panels.",
+      "language": "Python · discord.py",
+      "zip": "https://github.com/FGSeRaser/ARM64-Server-Manager/releases/latest/download/wos-state-bot.zip"
+    },
+    {
       "id": "beispiel-python",
       "icon": "🐍",
       "name": "Beispiel-Bot (Python)",

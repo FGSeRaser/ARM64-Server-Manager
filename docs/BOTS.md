@@ -63,6 +63,10 @@ PREFIX=!
 **Backup:** sichert `data/`, `bot.json` und `config.env` in einen Ordner deiner Wahl.
 Mehrere Bots laufen gleichzeitig; nach einem Absturz startet der Bot automatisch neu (mit wachsender Pause, nach 10 Abstürzen in Folge gibt er auf).
 
+## 🧭 Fertige Bots
+- [`bots/serverpilot`](../bots/serverpilot) – **ServerPilot**: Logs, Server-Status, Backup & Klonen, Willkommen, Level, Moderation, AutoMod, Rollen-Knöpfe, Tickets, Giveaways, Temp-Voice
+- [`bots/wos-state-bot`](../bots/wos-state-bot) – **WOS State Bot (English)** für Whiteout Survival
+
 ## 🧪 Vorlagen
 - [`bots/beispiel-python`](../bots/beispiel-python) – discord.py, `/ping` mit Zähler in `data/`
 - [`bots/beispiel-node`](../bots/beispiel-node) – discord.js, gleiches Beispiel

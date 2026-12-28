@@ -52,7 +52,7 @@ const _red = Color(0xFFF38BA8);
 const _grey = Color(0xFF9399B2);
 
 /// Muss zur Release-Nummer passen (der Release-Workflow prüft das).
-const appVersion = '1.3.0';
+const appVersion = '1.3.1';
 const _repo = 'FGSeRaser/ARM64-Server-Manager';
 
 /// "v1.10.2" > "v1.9.9"

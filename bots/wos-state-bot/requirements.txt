@@ -1,0 +1,5 @@
+# WOS State Bot – von FGSeRaser (https://github.com/FGSeRaser)
+discord.py>=2.5,<3
+aiohttp>=3.9
+tzdata
+Pillow>=10

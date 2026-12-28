@@ -2,7 +2,7 @@ name: android_app
 description: "ARM64 Server Manager - turn old Android phones into game servers."
 publish_to: 'none'
 
-version: 1.3.0+4
+version: 1.3.1+5
 
 environment:
   sdk: ^3.13.5

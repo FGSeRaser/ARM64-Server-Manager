@@ -1,0 +1,9 @@
+{
+  "name": "WOS State Bot",
+  "id": "wos-state-bot",
+  "language": "python",
+  "main": "bot.py",
+  "version": "1.2.0",
+  "description": "Whiteout Survival: auto gift codes for everyone, SvS planner & minister bookings, daily event plan with reminders, bear trap stats, member list, panels. English edition.",
+  "author": "FGSeRaser – https://github.com/FGSeRaser"
+}

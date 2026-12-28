@@ -1,0 +1,4 @@
+# ServerPilot – von FGSeRaser (https://github.com/FGSeRaser)
+discord.py>=2.4,<3
+aiohttp>=3.9
+Pillow>=10.1
