@@ -9,9 +9,10 @@
 # von FGSeRaser – https://github.com/FGSeRaser
 name: APK bauen
 
-# Release: auf GitHub "Draft a new release" -> Tag z. B. v1.2.0 -> "Publish release".
-# Danach baut dieser Workflow die APK mit deinem Schlüssel, hängt sie an das Release
-# und setzt die Patchnotes aus docs/release-notes/<tag>.md ein.
+# Release passiert AUTOMATISCH: Wird auf main eine neue appVersion (lib/main.dart) gepusht,
+# zu der es noch kein Release gibt, baut der Workflow die APK, legt das Release v<Version>
+# mit den Patchnotes aus docs/release-notes/v<Version>.md an, hängt APK + Katalog-Bots an
+# und löscht alte App-Releases (v1.0.0 mit den Server-Images bleibt).
 on:
   push:
     branches: ["**"]
@@ -28,6 +29,21 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+
+      - name: Neues Release nötig?
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          V=$(grep -oE "const appVersion = '[^']+'" android_app/lib/main.dart | cut -d"'" -f2)
+          if [ "${GITHUB_REF_TYPE}" = "tag" ]; then
+            T="${GITHUB_REF_NAME}"
+          elif [ "${GITHUB_REF}" = "refs/heads/main" ] && ! gh release view "v$V" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            T="v$V"
+          else
+            T=""
+          fi
+          echo "REL_TAG=$T" >> "$GITHUB_ENV"
+          if [ -n "$T" ]; then echo "🚀 Neues Release: $T"; else echo "Nur APK bauen (v$V gibt es schon oder kein main)."; fi
 
       - uses: actions/setup-java@v4
         with:
@@ -48,7 +64,7 @@ jobs:
             echo "$KS" | base64 -d > ~/.android/debug.keystore
             echo "SIGNATUR=eigen" >> "$GITHUB_ENV"
             echo "✅ Eigener Debug-Schlüssel – APK geht als Update drüber."
-          elif [ "${GITHUB_REF_TYPE}" = "tag" ]; then
+          elif [ -n "$REL_TAG" ]; then
             echo "::error::Release ohne DEBUG_KEYSTORE_B64-Secret abgebrochen – sonst funktioniert das Update für niemanden."
             exit 1
           else
@@ -76,19 +92,19 @@ jobs:
           flutter analyze --no-fatal-infos --no-fatal-warnings lib
 
       - name: Versionsnummer prüfen (nur Release)
-        if: github.ref_type == 'tag'
+        if: env.REL_TAG != ''
         run: |
-          TAG="${GITHUB_REF_NAME#v}"
+          TAG="${REL_TAG#v}"
           APP=$(grep -oE "const appVersion = '[^']+'" android_app/lib/main.dart | cut -d"'" -f2)
           echo "Tag: $TAG  App: $APP"
           [ "$TAG" = "$APP" ] || { echo "::error::appVersion in main.dart ($APP) passt nicht zum Tag ($TAG)"; exit 1; }
-          [ -f "docs/release-notes/$GITHUB_REF_NAME.md" ] || { echo "::error::docs/release-notes/$GITHUB_REF_NAME.md fehlt"; exit 1; }
+          [ -f "docs/release-notes/$REL_TAG.md" ] || { echo "::error::docs/release-notes/$REL_TAG.md fehlt"; exit 1; }
 
       - name: APK bauen
         working-directory: build_app
         run: |
           flutter build apk --release --build-number=$((100 + ${{ github.run_number }}))
-          if [ "${GITHUB_REF_TYPE}" = "tag" ]; then N="ARM64-Server-Manager-${GITHUB_REF_NAME}.apk"; else N="ARM64-Server-Manager.apk"; fi
+          if [ -n "$REL_TAG" ]; then N="ARM64-Server-Manager-${REL_TAG}.apk"; else N="ARM64-Server-Manager.apk"; fi
           cp build/app/outputs/flutter-apk/app-release.apk "../$N"
           echo "APK=$N" >> "$GITHUB_ENV"
 
@@ -99,7 +115,7 @@ jobs:
           IST=$("$AS" verify --print-certs "$APK" | grep -m1 'SHA-256' | sed 's/.*: //')
           echo "Soll: $SOLL"; echo "Ist:  $IST"
           if [ "$SOLL" = "$IST" ]; then echo "✅ Gleicher Schlüssel – Update geht drüber."
-          elif [ "${GITHUB_REF_TYPE}" = "tag" ]; then echo "::error::Falscher Schlüssel – Release abgebrochen."; exit 1
+          elif [ -n "$REL_TAG" ]; then echo "::error::Falscher Schlüssel – Release abgebrochen."; exit 1
           else echo "::warning::Anderer Schlüssel als die veröffentlichte App – nur zum Testen."; fi
 
       - uses: actions/upload-artifact@v4
@@ -108,7 +124,7 @@ jobs:
           path: ${{ env.APK }}
 
       - name: Bots aus bots/ als .zip packen (für den Bot-Katalog in der App)
-        if: github.ref_type == 'tag'
+        if: env.REL_TAG != ''
         run: |
           mkdir -p bot-zips
           for d in bots/*/; do
@@ -119,23 +135,25 @@ jobs:
           done
 
       - name: Release veröffentlichen
-        if: github.ref_type == 'tag'
+        if: env.REL_TAG != ''
         uses: softprops/action-gh-release@v2
         with:
-          name: ARM64 Server Manager ${{ github.ref_name }}
-          body_path: docs/release-notes/${{ github.ref_name }}.md
+          tag_name: ${{ env.REL_TAG }}
+          target_commitish: ${{ github.sha }}
+          name: ARM64 Server Manager ${{ env.REL_TAG }}
+          body_path: docs/release-notes/${{ env.REL_TAG }}.md
           files: |
             ${{ env.APK }}
             bot-zips/*.zip
           make_latest: true
 
       - name: Alte App-Releases aufräumen (v1.0.0 bleibt – dort liegen die Server-Images)
-        if: github.ref_type == 'tag'
+        if: env.REL_TAG != ''
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           for t in $(gh release list -R "$GITHUB_REPOSITORY" --limit 100 --json tagName -q '.[].tagName'); do
-            if [ "$t" != "$GITHUB_REF_NAME" ] && [ "$t" != "v1.0.0" ]; then
+            if [ "$t" != "$REL_TAG" ] && [ "$t" != "v1.0.0" ]; then
               echo "Lösche altes Release $t"
               gh release delete "$t" -R "$GITHUB_REPOSITORY" --yes --cleanup-tag
             fi
