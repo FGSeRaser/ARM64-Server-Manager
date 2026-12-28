@@ -1,4 +1,6 @@
-# 🤖 Discord-Bots hosten · Hosting Discord bots
+# 🤖 Discord-Bots hosten
+
+[🇬🇧 English](BOTS.en.md) · 🇩🇪 Deutsch
 
 Mit dem **Bot-Image** läuft dein Discord-Bot rund um die Uhr auf einem alten Handy – ohne Termux, ohne Server-Miete.
 Du bringst deinen Bot als **.zip** mit dieser Ordnerstruktur mit, die App erledigt den Rest
@@ -53,7 +55,7 @@ PREFIX=!
 4. Diese Umgebungsvariablen gibt es immer: `DATA_DIR`, `BOT_ID`, `BOT_NAME`, `APP_LANG` (`de`/`en`).
 
 ## ▶️ In der App
-1. Bot-Image installieren (wie die Minecraft-Images).
+1. Bot-Image installieren: **Image hinzufügen → 🤖 Discord-Bots** (Schnellwahl) → **Installieren**.
 2. **Eigener Bot (.zip)** → deine .zip wählen – oder **Fertige Bots** → aus dem Katalog laden.
 3. **Token** antippen → Token eintragen → speichern.
 4. **Starten**. Beim ersten Start werden die Pakete installiert (ein paar Minuten).
@@ -62,6 +64,12 @@ PREFIX=!
 **Update:** dieselbe .zip (gleiche `id`) einfach nochmal hochladen – `data/`, `config.env`, `.venv` und `node_modules` bleiben.
 **Backup:** sichert `data/`, `bot.json` und `config.env` in einen Ordner deiner Wahl.
 Mehrere Bots laufen gleichzeitig; nach einem Absturz startet der Bot automatisch neu (mit wachsender Pause, nach 10 Abstürzen in Folge gibt er auf).
+
+## 🔑 Bot-Token besorgen
+1. [Discord Developer Portal](https://discord.com/developers/applications) öffnen → **New Application**.
+2. **Bot → Reset Token** → Token kopieren.
+3. Die **Privileged Gateway Intents** einschalten, die dein Bot braucht (meistens *Server Members* und *Message Content*).
+4. Bot einladen: **OAuth2 → URL Generator** → Scopes `bot` + `applications.commands` → Rechte wählen → Link öffnen.
 
 ## 🧭 Fertige Bots
 - [`bots/serverpilot`](../bots/serverpilot) – **ServerPilot**: Logs, Server-Status, Backup & Klonen, Willkommen, Level, Moderation, AutoMod, Rollen-Knöpfe, Tickets, Giveaways, Temp-Voice
@@ -79,18 +87,12 @@ Jeder Ordner in [`bots/`](../bots) wird beim Release automatisch als `<ordner>.z
 
 ## 🛠️ Bot-Image bauen (Termux)
 ```
-proot-distro install ubuntu        # falls noch nicht vorhanden
-bash tools/make-image.sh ubuntu bots
+proot-distro install --name bots ubuntu
+bash tools/make-image.sh bots bots
 ```
 Installiert Python 3 (mit venv/pip) und Node.js LTS samt npm im Ubuntu, kopiert `Bot-Run`, `Bot-Add`, `Bot-Backup`, `Bot-Info`
-aus `image-template/bots/` nach `/usr/local/bin` und packt `bots-full.tar.gz`. Node.js kommt als offizielles Paket von nodejs.org (schlanker als apt), ohne Compiler und Doku.
+aus `image-template/bots/` nach `/usr/local/bin` und packt `bots-full.tar.gz` (~108 MB). Node.js kommt als offizielles Paket von nodejs.org (schlanker als apt), ohne Compiler und Doku; identische Dateien werden beim Packen zusammengelegt.
 
 ---
 
-## 🇺🇸 English (short)
-Bring your bot as a **.zip** with `bot.json` (`language`: `python`/`node`, `main`), `config.env` (`TOKEN=…`, becomes environment variables, secret fields are masked in the app),
-`requirements.txt` or `package.json`, your start file, and a `data/` folder for everything that must persist (backed up, kept on updates).
-In the app: **Own bot (.zip)** or **Ready bots** → **Token** → **Start**. Packages are installed on first start; crashed bots restart automatically.
-Re-uploading the same `id` updates the bot and keeps `data/` and the token. Never commit your real token.
-
-von FGSeRaser – https://github.com/FGSeRaser
+Von **[FGSeRaser](https://github.com/FGSeRaser)** · Teil des [ARM64 Server Manager](https://github.com/FGSeRaser/ARM64-Server-Manager)

@@ -13,7 +13,7 @@ Turn old (even broken-screen) Android phones into game servers. Load a ready-mad
 | 📱 App (APK) | [**ARM64-Server-Manager (APK, latest)**](https://github.com/FGSeRaser/ARM64-Server-Manager/releases/latest) |
 | 🟩 Bedrock image | [**bedrock-full.tar.gz**](https://github.com/FGSeRaser/ARM64-Server-Manager/releases/download/v1.0.0/bedrock-full.tar.gz) |
 | ☕ Java + Bedrock (Paper) | [**paper-full.tar.gz**](https://github.com/FGSeRaser/ARM64-Server-Manager/releases/download/v1.0.0/paper-full.tar.gz) |
-| 🤖 Discord bots (Python + Node) | [**bots-full.tar.gz**](https://github.com/FGSeRaser/ARM64-Server-Manager/releases/download/v1.0.0/bots-full.tar.gz) · [guide](docs/BOTS.md) |
+| 🤖 Discord bots (Python + Node) | [**bots-full.tar.gz**](https://github.com/FGSeRaser/ARM64-Server-Manager/releases/download/v1.0.0/bots-full.tar.gz) · [guide](docs/BOTS.en.md) |
 
 ## Features
 - One-tap install of server images from a **local file** or a **GitHub release URL**
@@ -23,7 +23,7 @@ Turn old (even broken-screen) Android phones into game servers. Load a ready-mad
 - 🆕 **Automatic app updates** with patch notes (from v1.2.0)
 - Clear server card: big Start/Stop + Console, explained tiles (update, settings, RAM, backup, restore)
 - 💾 **Backups to any folder** you choose
-- 🤖 **Host Discord bots 24/7** – your own bot as .zip or ready-made bots from the catalog, set the token, start ([guide](docs/BOTS.md))
+- 🤖 **Host Discord bots 24/7** – your own bot as .zip or ready-made bots from the catalog, set the token, start ([guide](docs/BOTS.en.md))
 - Extra buttons per image defined by the image itself (`actions.json`)
 - German / English UI and script output
 - Several images side by side
